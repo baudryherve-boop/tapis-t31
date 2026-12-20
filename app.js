@@ -1,0 +1,728 @@
+/* Coach T31 : plan, séance guidée (FTMS Bluetooth), journal, progrès. Données en local sur l'appareil. */
+{
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const KEY = 'coachT31.v1', LIVEKEY = 'coachT31.live';
+const DAYS = ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'];
+const DAYSL = ['dimanche','lundi','mardi','mercredi','jeudi','vendredi','samedi'];
+const MONTHS = ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
+const ZC = ['','var(--z1)','var(--z2)','var(--z3)','var(--z4)','var(--z5)'];
+const ZN = ['','Z1 récupération','Z2 endurance','Z3 tempo','Z4 seuil','Z5 max'];
+
+/* ---------- dates ---------- */
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const parse = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate()+n); return x; };
+const today = () => ymd(new Date());
+const fdate = s => { const d = parse(s); return `${DAYS[d.getDay()].toLowerCase()}. ${d.getDate()} ${MONTHS[d.getMonth()]}`; };
+const nextMonday = () => { const d = new Date(); const k = (8 - d.getDay()) % 7; return ymd(addDays(d, k)); };
+const fmin = s => { s = Math.max(0, Math.round(s)); const m = Math.floor(s/60), r = s%60; return `${m}:${String(r).padStart(2,'0')}`; };
+const r1 = x => Math.round(x*10)/10;
+
+/* ---------- état ---------- */
+const DEF = () => ({
+  profile:{name:'Hervé', age:55, sex:'H', height:170, weight:97, target:88, hrRest:60, hrMax:180, vmax:14, imax:18,
+    days:[2,4,5,6,0], dur:60, hour:'18:30', start:nextMonday(), months:6},
+  refs:{walk:6.0, hill:5.5, run:8.0, fast:10.5},
+  sessions:[], weights:[{date:today(), kg:97}], adjust:[], settings:{voice:true, beeps:true, autoCtl:true}
+});
+let S = load();
+function load(){
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.profile) { const d = DEF(); return {...d, ...s, profile:{...d.profile, ...s.profile}, refs:{...d.refs, ...s.refs}, settings:{...d.settings, ...s.settings}}; } } catch(e) {}
+  return DEF();
+}
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e) {} }
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+
+/* ---------- physiologie ---------- */
+function zones(){
+  const {hrRest:r, hrMax:m} = S.profile, k = m - r;
+  return [null, [.5,.6],[.6,.7],[.7,.8],[.8,.9],[.9,1]].map(z => z && [Math.round(r+k*z[0]), Math.round(r+k*z[1])]);
+}
+function zoneOf(hr){ const z = zones(); for (let i=5;i>=1;i--) if (hr >= z[i][0]) return i; return hr ? 1 : 0; }
+function kcalMin(v, inc, kg){ // équations ACSM, v km/h, inc %
+  const Sm = v*1000/60, G = inc/100, run = v >= 7.5;
+  const vo2 = run ? 0.2*Sm + 0.9*Sm*G + 3.5 : 0.1*Sm + 1.8*Sm*G + 3.5;
+  return vo2*kg/1000*5;
+}
+const curWeight = () => { const w = [...S.weights].sort((a,b)=>a.date<b.date?-1:1); return w.length ? w[w.length-1].kg : S.profile.weight; };
+
+/* ---------- plan ---------- */
+const ROLES = {
+  2:['fractionne','longue'], 3:['fractionne','pente','longue'], 4:['fractionne','pente','footing','longue'],
+  5:['fractionne','pente','footing','marche','longue'], 6:['fractionne','pente','footing','marche','longue','marche'],
+  7:['fractionne','pente','footing','marche','longue','marche','pente']
+};
+const RINFO = {
+  fractionne:{t:'Fractionné', ref:'fast', rpe:8, d:'Accélérations courtes en Z4, récupération en marche. Développe la capacité cardio.'},
+  pente:{t:'Marche en pente', ref:'hill', rpe:6, d:'Marche soutenue avec blocs en côte. Brûle beaucoup sans choc articulaire.'},
+  footing:{t:'Footing endurance', ref:'run', rpe:5, d:'Course facile en Z2, on doit pouvoir parler. La base de l\'endurance.'},
+  marche:{t:'Marche rapide', ref:'walk', rpe:4, d:'Marche active en Z2 avec légère pente. Séance de récupération active.'},
+  longue:{t:'Endurance longue', ref:'run', rpe:6, d:'Séance la plus longue : course et marche en côte alternées en Z2.'},
+  test:{t:'Test de forme + marche', ref:null, rpe:4, d:'15 min à allure fixe (6 km/h, 5 %) pour mesurer la FC à effort égal, puis marche facile.'}
+};
+const orderDays = days => [...days].sort((a,b) => ((a+6)%7) - ((b+6)%7)); // lundi..dimanche
+function nWeeks(){ return Math.round(S.profile.months*52/12); }
+function phaseOf(w){
+  const N = nWeeks();
+  if (w <= 4) return {n:1, t:'Fondation', c:'var(--z1)'};
+  if (w <= Math.round(N*.5)) return {n:2, t:'Développement', c:'var(--z2)'};
+  if (w <= Math.round(N*.85)) return {n:3, t:'Consolidation', c:'var(--z3)'};
+  return {n:4, t:'Maintien', c:'var(--z4)'};
+}
+const isDeload = w => w % 4 === 0 && w < nWeeks();
+const isTestWeek = w => w === 1 || w % 4 === 0 || w === nWeeks();
+function planDays(){ // [{date, w, role, idx}]
+  const p = S.profile, N = nWeeks(), start = parse(p.start), days = orderDays(p.days), roles = ROLES[days.length] || ROLES[5];
+  const out = [];
+  for (let w=1; w<=N; w++){
+    const wk0 = addDays(start, (w-1)*7);
+    days.forEach((dow, i) => {
+      const off = ((dow+6)%7) - ((wk0.getDay()+6)%7);
+      const d = addDays(wk0, off < 0 ? off+7 : off);
+      let role = roles[i];
+      if (isTestWeek(w) && i === Math.min(1, days.length-1)) role = 'test';
+      out.push({date: ymd(d), w, role, idx:i});
+    });
+  }
+  return out.sort((a,b) => a.date < b.date ? -1 : 1);
+}
+function weekOfDate(ds){ const k = Math.floor((parse(ds) - parse(S.profile.start)) / 864e5 / 7) + 1; return k; }
+
+function genSession(pd){
+  const p = S.profile, R = S.refs, N = nWeeks(), w = pd.w;
+  const L = Math.min(1, (w-1) / Math.max(1, N-1));
+  let D = p.dur * (w===1 ? .7 : w===2 ? .8 : w===3 ? .9 : 1) * (isDeload(w) ? .75 : 1);
+  D = Math.max(25, Math.round(D/5)*5);
+  const cv = v => Math.min(p.vmax, Math.max(1, r1(v))), ci = i => Math.min(p.imax, Math.max(0, Math.round(i)));
+  const steps = [];
+  const add = (min, v, i, z, label, extra={}) => { if (min > 0) steps.push({d:Math.round(min*60), v:cv(v), i:ci(i), z, label, ...extra}); };
+  add(5, 4.8, 1, 1, 'Échauffement : marche tranquille');
+  add(5, R.walk - .3, 2, 2, 'Échauffement : marche active');
+  let M = D - 15;
+  const role = pd.role;
+  if (role === 'fractionne'){
+    const work = Math.round((1 + 3*L)*2)/2, rest = work >= 3 ? 2 : 2;
+    const reps = Math.max(3, Math.min(12, Math.floor((M-2) / (work+rest))));
+    add(2, R.run - .5, 1, 2, 'Petite course de mise en route');
+    for (let k=1; k<=reps; k++){
+      add(work, R.fast, 1, 4, `Accélération ${k}/${reps}`, {work:true});
+      add(rest, R.walk, 1, 2, `Récupération ${k}/${reps}`);
+    }
+    M -= 2 + reps*(work+rest);
+    add(M, R.walk, 2, 2, 'Marche active');
+  } else if (role === 'pente'){
+    const hi = 6 + 8*L, blocks = Math.floor(M/8);
+    for (let k=1; k<=blocks; k++){
+      add(5, R.hill, hi, 3, `Côte ${k}/${blocks} (${ci(hi)} %)`, {work:true});
+      add(3, R.hill + .3, 3, 2, 'Faux plat');
+    }
+    add(M - blocks*8, R.hill, 4, 2, 'Marche en pente douce');
+  } else if (role === 'footing'){
+    if (L < .25){
+      const runm = 8 + Math.round(L*16), blocks = Math.floor(M/(runm+2));
+      for (let k=1;k<=blocks;k++){ add(runm, R.run, 1, 2, `Footing ${k}/${blocks}`, {work:true}); add(2, R.walk, 1, 2, 'Marche'); }
+      add(M - blocks*(runm+2), R.walk, 2, 2, 'Marche active');
+    } else {
+      add(M - 3, R.run, 1, 2, 'Footing continu en Z2', {work:true});
+      add(3, R.run + .6, 1, 3, 'Fin progressive', {work:true});
+    }
+  } else if (role === 'marche'){
+    const blocks = Math.floor(M/10);
+    for (let k=1;k<=blocks;k++){ add(5, R.walk, 2, 2, 'Marche rapide', {work:true}); add(5, R.walk - .2, 4, 2, 'Marche rapide en légère pente', {work:true}); }
+    add(M - blocks*10, R.walk, 2, 2, 'Marche rapide');
+  } else if (role === 'longue'){
+    const runm = 8 + Math.round(L*12), walkm = 4, blocks = Math.floor(M/(runm+walkm));
+    for (let k=1;k<=blocks;k++){ add(runm, R.run - .3, 1, 2, `Course ${k}/${blocks}`, {work:true}); add(walkm, R.hill, 7, 2, 'Marche en côte (7 %)', {work:true}); }
+    add(M - blocks*(runm+walkm), R.walk, 2, 2, 'Marche active');
+  } else if (role === 'test'){
+    add(15, 6.0, 5, 2, 'TEST : allure fixe 6 km/h, 5 % (ne pas modifier)', {test:true});
+    add(M - 15, R.walk, 2, 2, 'Marche rapide');
+  }
+  add(5, 4.5, 0, 1, 'Retour au calme');
+  const info = RINFO[role];
+  return {date:pd.date, w, role, title:info.t, desc:info.d, steps, total: steps.reduce((s,x)=>s+x.d,0),
+    deload:isDeload(w), estKcal: Math.round(steps.reduce((s,x)=>s + kcalMin(x.v,x.i,curWeight())*x.d/60, 0)),
+    estKm: r1(steps.reduce((s,x)=>s + x.v*x.d/3600, 0))};
+}
+const doneOn = date => S.sessions.filter(s => s.planDate === date);
+
+function profileBars(sess){
+  const vmax = S.profile.vmax;
+  return `<div class="prof" role="img" aria-label="Profil de la séance">${sess.steps.map(s =>
+    `<i style="flex:${s.d};height:${Math.max(8, s.v/vmax*100)}%;background:${ZC[s.z]};opacity:${.55 + s.i/S.profile.imax*.45}" title="${esc(s.label)} · ${s.v} km/h · ${s.i} %"></i>`).join('')}</div>
+    <div class="legend"><span><i class="z1"></i>récup</span><span><i class="z2"></i>endurance</span><span><i class="z3"></i>tempo</span><span><i class="z4"></i>seuil</span><span>hauteur = vitesse</span></div>`;
+}
+
+/* ---------- navigation ---------- */
+const VIEWS = ['today','plan','live','journal','progres','reglages'];
+function route(){
+  let v = location.hash.slice(1); if (!VIEWS.includes(v)) v = 'today';
+  VIEWS.forEach(x => { $('#v-'+x).classList.toggle('on', x===v); document.querySelector(`#tabs a[data-v=${x}]`).classList.toggle('on', x===v); });
+  RENDER[v](); window.scrollTo(0,0);
+}
+addEventListener('hashchange', route);
+function toast(t){ const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.k); toast.k = setTimeout(()=>el.hidden=true, 2600); }
+function modal(html){ $('#sheet').innerHTML = html; $('#modal').hidden = false; }
+function closeModal(){ $('#modal').hidden = true; }
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal' || e.target.dataset.close != null) closeModal(); });
+
+/* ---------- vue Aujourd'hui ---------- */
+function nextPlanned(){
+  const t = today(), pl = planDays();
+  return pl.find(d => d.date >= t && !(d.date === t && doneOn(t).length)) || null;
+}
+function weekStats(){
+  const t = parse(today()), mon = addDays(t, -((t.getDay()+6)%7)), from = ymd(mon), to = ymd(addDays(mon,6));
+  const ss = S.sessions.filter(s => s.date >= from && s.date <= to);
+  const planned = planDays().filter(d => d.date >= from && d.date <= to).length;
+  return {n:ss.length, planned, kcal:ss.reduce((a,s)=>a+(s.kcal||0),0), min:Math.round(ss.reduce((a,s)=>a+(s.dur||0),0)/60), km:r1(ss.reduce((a,s)=>a+(s.dist||0),0))};
+}
+const RENDER = {};
+RENDER.today = () => {
+  const p = S.profile, t = today(), np = nextPlanned(), w = weekOfDate(t), N = nWeeks();
+  const cw = curWeight(), lost = r1(p.weight - cw), toGo = r1(cw - p.target), ws = weekStats();
+  let head;
+  if (w < 1) head = `<div class="kicker">Le plan démarre ${fdate(p.start)}</div>`;
+  else if (w > N) head = `<div class="kicker">Plan de ${N} semaines terminé</div>`;
+  else { const ph = phaseOf(w); head = `<div class="kicker">Semaine ${w} sur ${N} · phase ${ph.t}${isDeload(w)?' · semaine allégée':''}</div>`; }
+  let sessHtml = '<p>Aucune séance prévue. Vous pouvez relancer un plan dans Réglages.</p>';
+  if (np){
+    const s = genSession(np), isT = np.date === t;
+    sessHtml = `<div class="spread"><span class="tag ${isT?'today':''}">${isT?'Aujourd\'hui':esc(fdate(np.date))}</span><small>${Math.round(s.total/60)} min · ≈ ${s.estKm} km · ≈ ${s.estKcal} kcal</small></div>
+      <h1 style="margin-top:10px">${esc(s.title)}</h1><p class="mute">${esc(s.desc)}</p>${profileBars(s)}
+      <div class="row" style="margin-top:14px"><button class="primary" id="go">Démarrer la séance</button><button id="det">Voir les étapes</button></div>`;
+  }
+  const live = loadLive();
+  $('#v-today').innerHTML = `
+    ${live ? `<div class="note warn spread"><span>Une séance a été interrompue (${fmin(live.elapsed)} effectuées).</span><button id="resume">Reprendre</button></div>` : ''}
+    <div class="hero">${head}${sessHtml}</div>
+    <div class="grid">
+      <div class="stat"><b>${cw} kg</b><span>poids actuel${lost ? ` · ${lost>0?'−'+lost:'+'+(-lost)} kg depuis le début` : ''}</span></div>
+      <div class="stat"><b>${toGo > 0 ? toGo+' kg' : 'Atteint'}</b><span>avant l'objectif de ${p.target} kg</span></div>
+      <div class="stat"><b>${ws.n}/${ws.planned}</b><span>séances cette semaine · ${ws.min} min</span></div>
+      <div class="stat"><b>${ws.kcal}</b><span>kcal dépensées cette semaine</span></div>
+    </div>
+    <div class="card" style="margin-top:14px"><h3>Pesée du jour</h3>
+      <div class="row" style="margin-top:8px"><input id="wkg" type="number" step="0.1" inputmode="decimal" placeholder="${cw}" style="max-width:160px" aria-label="Poids en kg"><button id="wsave">Enregistrer</button></div>
+      <small>Pesez-vous le matin à jeun, 1 à 2 fois par semaine : la tendance compte plus que le chiffre du jour.</small></div>
+    ${coachTip()}`;
+  if (np){ $('#go').onclick = () => startFromPlan(np); $('#det').onclick = () => showSteps(genSession(np)); }
+  if (live) $('#resume').onclick = () => resumeLive(live);
+  $('#wsave').onclick = () => { const v = parseFloat($('#wkg').value); if (!(v > 30 && v < 300)) return toast('Poids invalide');
+    S.weights = S.weights.filter(x => x.date !== t); S.weights.push({date:t, kg:v}); save(); toast('Poids enregistré'); RENDER.today(); };
+};
+function coachTip(){
+  const last = S.adjust.slice(-2).reverse();
+  const daily = Math.round((S.profile.weight - S.profile.target) * 7700 / (S.profile.months*30.4));
+  return `<div class="card"><h3>Le mot du coach</h3>
+    ${last.map(a => `<div class="note">${esc(fdate(a.date))} : ${esc(a.text)}</div>`).join('')}
+    <p>Pour perdre ${r1(S.profile.weight - S.profile.target)} kg en ${S.profile.months} mois, il faut un déficit moyen d'environ <b>${daily} kcal par jour</b>. Les séances en couvrent une grande partie ; une alimentation légèrement réduite fait le reste. Restez surtout en Z2 : c'est là que l'endurance se construit.</p></div>`;
+}
+function showSteps(s){
+  let t = 0;
+  modal(`<div class="spread"><h2 style="margin:0">${esc(s.title)}</h2><button class="ghost" data-close>Fermer</button></div>
+    <p class="mute">${esc(fdate(s.date))} · ${Math.round(s.total/60)} min</p>
+    <div class="scroll"><table><thead><tr><th>Début</th><th>Étape</th><th>Durée</th><th>km/h</th><th>Pente</th></tr></thead><tbody>
+    ${s.steps.map(x => { const r = `<tr><td>${fmin(t)}</td><td><span class="legend"><i style="background:${ZC[x.z]}"></i></span>${esc(x.label)}</td><td>${fmin(x.d)}</td><td>${x.v}</td><td>${x.i} %</td></tr>`; t += x.d; return r; }).join('')}
+    </tbody></table></div>`);
+}
+
+/* ---------- vue Plan ---------- */
+RENDER.plan = () => {
+  const pl = planDays(), N = nWeeks(), t = today(), cw = weekOfDate(t);
+  const byW = {}; pl.forEach(d => (byW[d.w] = byW[d.w] || []).push(d));
+  const phases = [1,2,3,4].map(n => ({n, w: Array.from({length:N},(_,i)=>i+1).filter(w=>phaseOf(w).n===n).length, ...phaseOf([1,5,Math.round(N*.5)+1,Math.round(N*.85)+1][n-1])}));
+  $('#v-plan').innerHTML = `
+    <h1>Plan de ${N} semaines</h1>
+    <p class="mute">Du ${esc(fdate(S.profile.start))} au ${esc(fdate(ymd(addDays(parse(S.profile.start), N*7-1))))} · ${S.profile.days.length} séances par semaine · s'ajuste après chaque séance.</p>
+    <div class="phasebar">${phases.map(p => `<i style="flex:${p.w};background:${p.c}"></i>`).join('')}</div>
+    <div class="legend">${phases.map(p => `<span><i style="background:${p.c}"></i>${p.t} (${p.w} sem.)</span>`).join('')}</div>
+    <div class="note">Une semaine sur quatre est allégée pour assimiler le travail. Un test de forme a lieu en semaine 1, puis toutes les 4 semaines.</div>
+    <div class="row" style="margin:12px 0"><button id="ics">Ajouter les séances à mon agenda (.ics)</button></div>
+    ${Object.keys(byW).map(w => { w = +w; const ph = phaseOf(w), ds = byW[w];
+      const done = ds.filter(d => doneOn(d.date).length).length;
+      return `<details class="week" ${w===cw || (cw<1 && w===1) ? 'open' : ''}><summary><span><b>Semaine ${w}</b> · <span class="mute">${ph.t}${isDeload(w)?' · allégée':''}</span></span><span class="tag ${done===ds.length?'done':''}">${done}/${ds.length}</span></summary>
+      ${ds.map(d => { const s = genSession(d), dn = doneOn(d.date).length, past = d.date < t;
+        return `<div class="day ${d.date===t?'cur':''}"><div><b>${DAYS[parse(d.date).getDay()]}</b><br><small>${parse(d.date).getDate()} ${MONTHS[parse(d.date).getMonth()]}</small></div>
+          <div><b>${esc(s.title)}</b><br><small>${Math.round(s.total/60)} min · ≈ ${s.estKcal} kcal</small></div>
+          <div>${dn ? '<span class="tag done">Fait</span>' : past ? '<span class="tag miss">Manqué</span>' : `<button data-date="${d.date}" class="ghost" aria-label="Détail">Voir</button>`}</div></div>`; }).join('')}
+      </details>`; }).join('')}`;
+  $('#v-plan').querySelectorAll('button[data-date]').forEach(b => b.onclick = () => {
+    const pd = pl.find(d => d.date === b.dataset.date), s = genSession(pd);
+    showSteps(s); $('#sheet').insertAdjacentHTML('beforeend', `<div class="row" style="margin-top:14px"><button class="primary" id="go2">Démarrer cette séance</button></div>`);
+    $('#go2').onclick = () => { closeModal(); startFromPlan(pd); };
+  });
+  $('#ics').onclick = exportIcs;
+};
+function exportIcs(){
+  const [hh, mm] = S.profile.hour.split(':').map(Number), t = today();
+  const st = d => d.replace(/-/g,'');
+  const pad = n => String(n).padStart(2,'0');
+  const ev = planDays().filter(d => d.date >= t).map(d => { const s = genSession(d), end = hh*60+mm+Math.round(s.total/60);
+    return ['BEGIN:VEVENT', `UID:${d.date}-${d.role}@coach-t31`, `DTSTAMP:${st(t)}T000000`, `DTSTART:${st(d.date)}T${pad(hh)}${pad(mm)}00`,
+      `DTEND:${st(d.date)}T${pad(Math.floor(end/60)%24)}${pad(end%60)}00`, `SUMMARY:Tapis : ${s.title} (${Math.round(s.total/60)} min)`,
+      `DESCRIPTION:${s.desc.replace(/[,;]/g, m => '\\'+m)}`, 'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:Séance de tapis','TRIGGER:-PT30M','END:VALARM','END:VEVENT'].join('\r\n'); });
+  const ics = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Coach T31//FR', ...ev, 'END:VCALENDAR'].join('\r\n');
+  download('seances-tapis.ics', ics, 'text/calendar');
+}
+
+/* ---------- Bluetooth : tapis FTMS + ceinture/montre cardio ---------- */
+const BT = {tread:null, cp:null, hrDev:null, data:{}, hr:0, hrAt:0, ctl:false, range:null, irange:null, q:Promise.resolve()};
+const hasBT = () => !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
+function parseTreadmill(dv){
+  const f = dv.getUint16(0, true); let o = 2; const d = {};
+  try {
+    if (!(f & 1)) { d.speed = dv.getUint16(o, true)/100; o += 2; }
+    if (f & 2) o += 2;
+    if (f & 4) { d.dist = (dv.getUint16(o, true) | (dv.getUint8(o+2) << 16)); o += 3; }
+    if (f & 8) { d.incline = dv.getInt16(o, true)/10; o += 4; }
+    if (f & 16) o += 4;
+    if (f & 32) o += 1;
+    if (f & 64) o += 1;
+    if (f & 128) { d.kcal = dv.getUint16(o, true); o += 5; }
+    if (f & 256) { d.hr = dv.getUint8(o); o += 1; }
+  } catch(e) {}
+  Object.assign(BT.data, d, {at:Date.now()});
+  if (d.hr && Date.now() - BT.hrAt > 5000) setHr(d.hr, 'tapis');
+}
+function setHr(v, src){ if (src !== 'tapis') BT.hrAt = Date.now(); BT.hr = v; BT.hrSrc = src; }
+function cpWrite(bytes){
+  if (!BT.cp) return Promise.resolve(false);
+  BT.q = BT.q.then(() => (BT.cp.writeValueWithResponse ? BT.cp.writeValueWithResponse(new Uint8Array(bytes)) : BT.cp.writeValue(new Uint8Array(bytes))).then(()=>true)).catch(e => { console.warn('FTMS', e); return false; });
+  return BT.q;
+}
+const ftms = {
+  control: () => cpWrite([0x00]),
+  start: () => cpWrite([0x07]),
+  stop: () => cpWrite([0x08, 0x01]),
+  pause: () => cpWrite([0x08, 0x02]),
+  speed: v => { const x = Math.round(v*100); return cpWrite([0x02, x & 255, x >> 8]); },
+  incline: i => { const x = Math.round(i*10) & 0xffff; return cpWrite([0x03, x & 255, x >> 8]); }
+};
+async function connectTread(){
+  if (!hasBT()) return modal(btHelp());
+  try {
+    const dev = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:[0x1826, 0x180d, 0x180a]});
+    toast('Connexion à ' + (dev.name || 'tapis') + '…');
+    const gatt = await dev.gatt.connect();
+    let svc;
+    try { svc = await gatt.getPrimaryService(0x1826); }
+    catch(e){ gatt.disconnect(); return modal(`<h2>Pas de protocole standard</h2><p>« ${esc(dev.name||'Appareil')} » ne propose pas le service Bluetooth standard des tapis (FTMS). L'appli fonctionne quand même en <b>mode manuel</b> : elle vous annonce vitesse et pente, vous les réglez au tapis.</p><p class="mute">Vérifiez que l'appli Merach est fermée : le tapis n'accepte souvent qu'une seule connexion à la fois.</p><button data-close class="primary">Compris</button>`); }
+    const td = await svc.getCharacteristic(0x2acd);
+    td.addEventListener('characteristicvaluechanged', e => parseTreadmill(e.target.value));
+    await td.startNotifications();
+    BT.tread = dev; BT.cp = null; BT.ctl = false;
+    try {
+      const cp = await svc.getCharacteristic(0x2ad9);
+      cp.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; if (v.getUint8(0) === 0x80 && v.getUint8(1) === 0x00) BT.ctl = v.getUint8(2) === 1 ? true : BT.ctl; });
+      await cp.startNotifications(); BT.cp = cp; await ftms.control();
+    } catch(e) { BT.cp = null; }
+    try { const r = await (await svc.getCharacteristic(0x2ad4)).readValue(); BT.range = [r.getUint16(0,true)/100, r.getUint16(2,true)/100]; } catch(e) {}
+    try { const r = await (await svc.getCharacteristic(0x2ad5)).readValue(); BT.irange = [r.getInt16(0,true)/10, r.getInt16(2,true)/10]; } catch(e) {}
+    dev.addEventListener('gattserverdisconnected', () => { BT.tread = null; BT.cp = null; BT.ctl = false; renderConn(); if (L.on) say('Tapis déconnecté. Passage en mode manuel.'); });
+    renderConn(); toast(BT.cp ? 'Tapis connecté : pilotage automatique possible' : 'Tapis connecté en lecture seule');
+    if (L.on && L.running) applyStep();
+  } catch(e) { if (e.name !== 'NotFoundError') toast('Connexion impossible : ' + e.message); }
+}
+async function connectHr(){
+  if (!hasBT()) return modal(btHelp());
+  try {
+    const dev = await navigator.bluetooth.requestDevice({filters:[{services:['heart_rate']}]});
+    const ch = await (await (await dev.gatt.connect()).getPrimaryService('heart_rate')).getCharacteristic('heart_rate_measurement');
+    ch.addEventListener('characteristicvaluechanged', e => { const v = e.target.value, f = v.getUint8(0); setHr(f & 1 ? v.getUint16(1, true) : v.getUint8(1), 'capteur'); });
+    await ch.startNotifications(); BT.hrDev = dev;
+    dev.addEventListener('gattserverdisconnected', () => { BT.hrDev = null; renderConn(); });
+    renderConn(); toast('Cardio connecté');
+  } catch(e) { if (e.name !== 'NotFoundError') toast('Cardio : ' + e.message); }
+}
+function btHelp(){
+  return `<h2>Bluetooth indisponible ici</h2><p>La connexion au tapis passe par le Bluetooth du navigateur. Elle fonctionne dans <b>Chrome sur Android</b> (et Chrome ou Edge sur ordinateur), avec l'appli ouverte depuis son adresse web, pas dans un aperçu intégré.</p>
+  <p>En attendant, la séance marche en <b>mode manuel</b> : l'appli annonce chaque changement, vous réglez le tapis vous-même.</p><button data-close class="primary">Compris</button>`;
+}
+function renderConn(){
+  $('#conn').innerHTML = `<button class="pill ${BT.tread?'on':''}" id="cT">${BT.tread ? (BT.cp ? 'Tapis piloté' : 'Tapis (lecture)') : 'Tapis'}</button><button class="pill ${BT.hrDev?'on':''}" id="cH">${BT.hrDev ? 'Cardio' : 'Cardio'}</button>`;
+  $('#cT').onclick = () => BT.tread ? (BT.tread.gatt.disconnect()) : connectTread();
+  $('#cH').onclick = () => BT.hrDev ? (BT.hrDev.gatt.disconnect()) : connectHr();
+  $('#cT').style.minHeight = $('#cH').style.minHeight = '36px';
+}
+
+/* ---------- voix et bips ---------- */
+let AC;
+function beep(f=880, ms=160, n=1){
+  if (!S.settings.beeps) return;
+  try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume();
+    for (let k=0;k<n;k++){ const o = AC.createOscillator(), g = AC.createGain(), t0 = AC.currentTime + k*(ms+120)/1000;
+      o.frequency.value = f; g.gain.setValueAtTime(.0001, t0); g.gain.exponentialRampToValueAtTime(.4, t0+.02); g.gain.exponentialRampToValueAtTime(.0001, t0+ms/1000);
+      o.connect(g).connect(AC.destination); o.start(t0); o.stop(t0+ms/1000+.05); } } catch(e) {}
+}
+function say(t){
+  if (!S.settings.voice || !window.speechSynthesis) return;
+  try { const u = new SpeechSynthesisUtterance(t); u.lang = 'fr-FR'; u.rate = 1.02; const v = speechSynthesis.getVoices().find(v => /^fr/i.test(v.lang)); if (v) u.voice = v; speechSynthesis.speak(u); } catch(e) {}
+}
+const sayNum = x => String(x).replace('.', ' virgule ');
+
+/* ---------- séance live ---------- */
+const L = {on:false};
+function startFromPlan(pd){ newLive(genSession(pd), pd.date); }
+function newLive(sess, planDate){
+  Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, kcal:0, hrs:[], track:[], testHrs:[], offV:0, offI:0, manualV:null, manualI:null, alertAt:0, outAt:0, workV:[], startedAt:new Date().toISOString()});
+  location.hash = 'live'; if (location.hash === '#live') RENDER.live();
+}
+function loadLive(){ try { return JSON.parse(localStorage.getItem(LIVEKEY)); } catch(e) { return null; } }
+function saveLive(){ try { localStorage.setItem(LIVEKEY, JSON.stringify({...L, running:false})); } catch(e) {} }
+function clearLive(){ try { localStorage.removeItem(LIVEKEY); } catch(e) {} }
+function resumeLive(x){ Object.assign(L, x, {on:true, running:false}); location.hash = 'live'; RENDER.live(); }
+const step = () => L.sess.steps[L.idx];
+const tgtV = () => Math.min(S.profile.vmax, Math.max(1, r1((L.manualV ?? step().v) )));
+const tgtI = () => Math.min(S.profile.imax, Math.max(0, (L.manualI ?? step().i)));
+function curV(){ if (BT.tread && BT.data.speed != null && Date.now() - BT.data.at < 5000) return BT.data.speed; return L.running ? tgtV() : 0; }
+function curI(){ if (BT.tread && BT.data.incline != null && Date.now() - BT.data.at < 5000) return BT.data.incline; return tgtI(); }
+function curHr(){ return Date.now() - Math.max(BT.hrAt, BT.data.at||0) < 8000 ? BT.hr : (BT.hrSrc === 'tapis' && BT.data.hr ? BT.data.hr : 0); }
+let wake = null;
+async function keepAwake(on){ try { if (on && navigator.wakeLock && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => wake = null); } else if (!on && wake) { await wake.release(); wake = null; } } catch(e) {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && L.running) keepAwake(true); });
+
+async function applyStep(){
+  const s = step(); if (!s) return;
+  if (BT.cp && S.settings.autoCtl){ await ftms.control(); await ftms.speed(tgtV()); await ftms.incline(tgtI()); }
+}
+function announce(){
+  const s = step(); if (!s) return;
+  beep(1046, 200, 2);
+  const auto = BT.cp && S.settings.autoCtl;
+  say(`${s.label}. ${fmin(s.d).replace(':00','')} minutes. ${auto ? 'Le tapis passe' : 'Réglez'} à ${sayNum(s.v)} kilomètres heure, pente ${s.i} pour cent.`);
+}
+let tick = null;
+function startTimer(){ clearInterval(tick); tick = setInterval(onTick, 1000); }
+async function play(){
+  if (!L.on || L.done) return;
+  AC = AC || (window.AudioContext ? new AudioContext() : null); try { AC && AC.resume(); } catch(e) {}
+  L.running = true; keepAwake(true);
+  if (BT.cp && S.settings.autoCtl){ await ftms.control(); await ftms.start(); }
+  if (L.elapsed === 0) { say(`C'est parti : ${L.sess.title}, ${Math.round(L.sess.total/60)} minutes.`); }
+  announce(); applyStep(); startTimer(); drawLive();
+}
+async function pause(){
+  L.running = false; clearInterval(tick); keepAwake(false); saveLive();
+  if (BT.cp && S.settings.autoCtl) await ftms.pause();
+  say('Pause.'); drawLive();
+}
+function nextStep(skip){
+  L.idx++; L.stepT = 0; L.manualV = L.manualI = null;
+  if (L.idx >= L.sess.steps.length) return finish();
+  announce(); applyStep(); drawLive(true);
+}
+function onTick(){
+  if (!L.running) return;
+  const s = step(), v = curV(), i = curI(), hr = curHr(), kg = curWeight();
+  L.elapsed++; L.stepT++;
+  if (BT.tread && BT.data.dist != null) { if (L.d0 == null) L.d0 = BT.data.dist - L.dist*1000; L.dist = Math.max(L.dist, (BT.data.dist - L.d0)/1000); }
+  else L.dist += v/3600;
+  L.kcal += kcalMin(v, i, kg)/60;
+  if (hr) { L.hrs.push(hr); if (s.test && L.stepT > s.d - 300) L.testHrs.push(hr); }
+  if (s.work) L.workV.push(v);
+  if (L.elapsed % 5 === 0) L.track.push([L.elapsed, r1(v), r1(i), hr||0]);
+  if (L.elapsed % 15 === 0) saveLive();
+  // alertes zone cardio
+  if (hr && L.stepT > 90){
+    const zr = zones()[s.z];
+    if (hr > zr[1] + 4) { L.outHi = (L.outHi||0) + 1; if (L.outHi > 15 && Date.now() - L.alertAt > 90000){ L.alertAt = Date.now(); beep(440, 300, 3); say(`Fréquence cardiaque ${hr}, au-dessus de la zone. Ralentissez un peu.`); } }
+    else L.outHi = 0;
+    if (s.z >= 2 && hr < zr[0] - 8) { L.outLo = (L.outLo||0) + 1; if (L.outLo > 60 && Date.now() - L.alertAt > 180000){ L.alertAt = Date.now(); beep(660, 150, 1); say('Vous êtes sous la zone visée, vous pouvez accélérer légèrement.'); } }
+    else L.outLo = 0;
+  }
+  const rem = s.d - L.stepT;
+  if (rem === 10 && L.sess.steps[L.idx+1]) { const n = L.sess.steps[L.idx+1]; say(`Dans 10 secondes : ${n.label}, ${sayNum(n.v)} kilomètres heure.`); }
+  if (rem <= 3 && rem > 0) beep(rem === 1 ? 990 : 660, 120);
+  if (rem <= 0) return nextStep();
+  if (s.d >= 240 && L.stepT === Math.floor(s.d/2)) say(`Mi-étape. ${hr ? 'Cardio ' + hr + '.' : ''}`);
+  drawLive();
+}
+function adjust(dv, di){
+  if (!L.on) return;
+  if (dv) L.manualV = Math.min(S.profile.vmax, Math.max(1, r1((L.manualV ?? step().v) + dv)));
+  if (di) L.manualI = Math.min(S.profile.imax, Math.max(0, (L.manualI ?? step().i) + di));
+  if (BT.cp && S.settings.autoCtl){ if (dv) ftms.speed(tgtV()); if (di) ftms.incline(tgtI()); }
+  drawLive();
+}
+async function finish(){
+  L.running = false; L.done = true; clearInterval(tick); keepAwake(false);
+  if (BT.cp && S.settings.autoCtl) await ftms.stop();
+  beep(880, 250, 3); say(`Séance terminée. Bravo ! ${r1(L.dist)} kilomètres et ${Math.round(L.kcal)} kilocalories.`);
+  saveLive(); feedback();
+}
+function feedback(){
+  const avg = L.hrs.length ? Math.round(L.hrs.reduce((a,b)=>a+b,0)/L.hrs.length) : '';
+  modal(`<h2 style="margin-top:0">Séance terminée</h2>
+   <div class="grid"><div class="stat"><b>${fmin(L.elapsed)}</b><span>durée</span></div><div class="stat"><b>${r1(L.dist)} km</b><span>distance</span></div><div class="stat"><b>${Math.round(L.kcal)}</b><span>kcal</span></div></div>
+   <label>Ressenti de l'effort (1 très facile, 10 maximal)</label><div class="rpe" id="rpe">${Array.from({length:10},(_,k)=>`<button data-v="${k+1}">${k+1}</button>`).join('')}</div>
+   <label for="fhr">FC moyenne (bpm) ${avg ? '· mesurée' : '· si vous l\'avez sur la montre'}</label><input id="fhr" type="number" inputmode="numeric" value="${avg}">
+   <label for="fnote">Remarque (douleurs, fatigue, sensations…)</label><textarea id="fnote" rows="2"></textarea>
+   <div class="row" style="margin-top:14px"><button class="primary" id="fsave">Enregistrer</button><button class="danger" id="fdrop">Ne pas enregistrer</button></div>`);
+  let rpe = 0;
+  $('#rpe').onclick = e => { const b = e.target.closest('button'); if (!b) return; rpe = +b.dataset.v; $('#rpe').querySelectorAll('button').forEach(x => x.classList.toggle('sel', x === b)); };
+  $('#fsave').onclick = () => { if (!rpe) return toast('Choisissez un ressenti de 1 à 10'); recordLive(rpe, parseInt($('#fhr').value)||null, $('#fnote').value.trim()); };
+  $('#fdrop').onclick = () => { clearLive(); L.on = false; closeModal(); location.hash = 'today'; };
+}
+function recordLive(rpe, avgHr, note){
+  const testHr = L.testHrs.length > 60 ? Math.round(L.testHrs.reduce((a,b)=>a+b,0)/L.testHrs.length) : null;
+  const sess = {id:uid(), date: L.startedAt.slice(0,10) === today() ? today() : ymd(new Date(L.startedAt)), planDate:L.planDate, role:L.sess.role, title:L.sess.title,
+    dur:L.elapsed, dist:r1(L.dist), kcal:Math.round(L.kcal), avgHr, maxHr: L.hrs.length ? Math.max(...L.hrs) : null,
+    avgSpeed: L.elapsed ? r1(L.dist/(L.elapsed/3600)) : 0, workSpeed: L.workV.length ? r1(L.workV.reduce((a,b)=>a+b,0)/L.workV.length) : null,
+    plannedWork: (() => { const w = L.sess.steps.filter(s=>s.work); return w.length ? r1(w.reduce((a,s)=>a+s.v*s.d,0)/w.reduce((a,s)=>a+s.d,0)) : null; })(),
+    workZone: (L.sess.steps.find(s=>s.work)||{}).z || 2, plannedDur: L.sess.total, rpe, note, testHr, source:'live', track:L.track};
+  S.sessions.push(sess); adapt(sess); save(); clearLive(); L.on = false; closeModal();
+  toast('Séance enregistrée'); location.hash = 'progres';
+}
+/* adaptation du plan selon ressenti, FC et vitesses réellement tenues */
+function adapt(s){
+  const info = RINFO[s.role]; if (!info || !info.ref) return;
+  if (s.plannedDur && s.dur < s.plannedDur*.7) return; // séance écourtée : pas d'ajustement
+  const key = info.ref, old = S.refs[key]; let nv = old, why = '';
+  const zr = zones()[s.workZone || 2], hrHigh = s.avgHr && s.avgHr > zr[1] + 3, hrLow = s.avgHr && s.avgHr < zr[0];
+  if (s.workSpeed && s.plannedWork && Math.abs(s.workSpeed - s.plannedWork) >= .3){ nv = old + (s.workSpeed - s.plannedWork)*.7; why = 'vous avez ajusté la vitesse pendant la séance'; }
+  else if (s.rpe >= info.rpe + 2 || hrHigh){ nv = old - (key==='fast' ? .4 : .3); why = hrHigh ? 'FC au-dessus de la zone' : 'séance ressentie trop dure'; }
+  else if (s.rpe <= info.rpe - 2 && !hrHigh){ nv = old + (key==='fast' ? .5 : .3); why = hrLow ? 'séance facile et FC sous la zone' : 'séance ressentie facile'; }
+  const lim = {walk:[4,7.5], hill:[3.5,7], run:[6,S.profile.vmax-1], fast:[7,S.profile.vmax]}[key];
+  nv = Math.min(lim[1], Math.max(lim[0], r1(nv)));
+  if (nv !== old){
+    S.refs[key] = nv;
+    const name = {walk:'marche rapide', hill:'marche en pente', run:'footing', fast:'fractionné'}[key];
+    S.adjust.push({date:today(), key, from:old, to:nv, text:`allure ${name} ${old} → ${nv} km/h (${why}).`});
+  }
+}
+RENDER.live = () => {
+  if (!L.on){
+    const np = nextPlanned();
+    $('#v-live').innerHTML = `<h1>Séance</h1><p class="mute">Lancez la séance du jour ou une séance libre.</p>
+      <div class="card">${np ? `<h3>Prochaine séance prévue : ${esc(genSession(np).title)}</h3><p class="mute">${esc(fdate(np.date))}</p><button class="primary" id="lgo">Démarrer</button>` : ''}</div>
+      <div class="card"><h3>Séance libre</h3><div class="fields"><div><label for="fv">Vitesse (km/h)</label><input id="fv" type="number" step="0.1" value="${S.refs.walk}"></div><div><label for="fi">Pente (%)</label><input id="fi" type="number" value="2"></div><div><label for="fd">Durée (min)</label><input id="fd" type="number" value="30"></div></div>
+      <div class="row" style="margin-top:12px"><button id="lfree">Démarrer la séance libre</button></div></div>
+      <div class="card"><h3>Connexions</h3><p class="mute">Allumez le tapis, fermez l'appli Merach, puis touchez « Tapis » en haut. Pour la Galaxy Watch, il faut une appli montre qui diffuse le cardio en Bluetooth (voir Réglages). Les capteurs des poignées passent par le tapis s'il les transmet.</p>
+      <div class="row"><button id="lct">Connecter le tapis</button><button id="lch">Connecter le cardio</button></div></div>`;
+    if (np) $('#lgo').onclick = () => startFromPlan(np);
+    $('#lct').onclick = connectTread; $('#lch').onclick = connectHr;
+    $('#lfree').onclick = () => { const v = +$('#fv').value || 6, i = +$('#fi').value || 0, d = +$('#fd').value || 30;
+      newLive({date:today(), role:'libre', title:'Séance libre', desc:'', total:d*60, steps:[{d:180, v:4.8, i:1, z:1, label:'Échauffement'}, {d:Math.max(60,(d-5)*60), v, i, z:v>=7.5?2:2, label:'Séance libre', work:true}, {d:120, v:4.5, i:0, z:1, label:'Retour au calme'}]}, null); };
+    return;
+  }
+  $('#v-live').innerHTML = `<div class="live">
+    <div class="now" id="lnow"><div class="spread"><span class="kicker" id="lstepn"></span><small id="ltot"></small></div><h2 id="llabel" style="margin:4px 0 6px"></h2>
+      <div class="spread"><div class="steptime" id="lrem"></div><div style="text-align:right"><small>suivant</small><div id="lnext"></div></div></div>
+      <div class="bar"><i id="lbar"></i></div></div>
+    <div class="metrics">
+      <div class="m"><small>Vitesse</small><div><span class="big" id="mv"></span><span class="unit">km/h</span></div><div class="tgt" id="mvt"></div></div>
+      <div class="m"><small>Pente</small><div><span class="big" id="mi"></span><span class="unit">%</span></div><div class="tgt" id="mit"></div></div>
+      <div class="m hr"><small>Cardio</small><div><span class="big" id="mh"></span><span class="unit">bpm</span></div><div class="tgt" id="mht"></div><div class="zonestrip"><i class="z1"></i><i class="z2"></i><i class="z3"></i><i class="z4"></i><i class="z5"></i><b id="mhz"></b></div></div>
+      <div class="m"><small>Distance · kcal</small><div><span class="big" id="md" style="font-size:clamp(34px,9vw,56px)"></span><span class="unit">km</span></div><div class="tgt" id="mk"></div></div>
+    </div>
+    <div class="adj"><button data-a="v-">− 0,5<br><small>km/h</small></button><button data-a="v+">+ 0,5<br><small>km/h</small></button><button data-a="i-">− 1<br><small>% pente</small></button><button data-a="i+">+ 1<br><small>% pente</small></button></div>
+    <div class="ctrls"><button class="primary" id="lplay"></button><button id="lskip">Étape suivante</button><button class="danger" id="lstop">Terminer</button></div>
+    <div class="card"><h3>Profil</h3>${profileBars(L.sess)}<ul class="next" id="lsteps"></ul></div>
+  </div>`;
+  $('#lplay').onclick = () => L.running ? pause() : play();
+  $('#lskip').onclick = () => nextStep(true);
+  $('#lstop').onclick = () => { if (L.elapsed < 60) { L.on = false; clearLive(); clearInterval(tick); location.hash = 'today'; return; } finish(); };
+  $('#v-live').querySelector('.adj').onclick = e => { const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a; adjust(a==='v+'?.5:a==='v-'?-.5:0, a==='i+'?1:a==='i-'?-1:0); };
+  drawLive(true);
+};
+function drawLive(full){
+  if (!L.on || !$('#lnow')) return;
+  const s = step(); if (!s) return;
+  const n = L.sess.steps[L.idx+1], hr = curHr(), z = hr ? zoneOf(hr) : 0, zr = zones()[s.z];
+  $('#lstepn').textContent = `Étape ${L.idx+1}/${L.sess.steps.length} · ${ZN[s.z]}`;
+  $('#ltot').textContent = `${fmin(L.elapsed)} / ${fmin(L.sess.total)}`;
+  $('#llabel').textContent = s.label;
+  $('#lrem').textContent = fmin(s.d - L.stepT);
+  $('#lnext').textContent = n ? `${n.v} km/h · ${n.i} %` : 'fin';
+  $('#lbar').style.width = (L.stepT/s.d*100) + '%';
+  $('#lnow').style.borderColor = ZC[s.z];
+  $('#mv').textContent = r1(curV()).toFixed(1); $('#mvt').textContent = `cible ${tgtV()} km/h${L.manualV!=null?' (ajustée)':''}`;
+  $('#mi').textContent = Math.round(curI()); $('#mit').textContent = `cible ${tgtI()} %`;
+  $('#mh').textContent = hr || '–'; $('#mh').style.color = z ? ZC[z] : '';
+  $('#mht').textContent = `zone visée ${zr[0]}–${zr[1]}`;
+  const zz = zones(), lo = zz[1][0], hi = S.profile.hrMax; $('#mhz').style.left = hr ? `calc(${Math.min(100, Math.max(0, (hr-lo)/(hi-lo)*100))}% - 2px)` : '-10px';
+  $('#md').textContent = r1(L.dist).toFixed(1); $('#mk').textContent = `${Math.round(L.kcal)} kcal`;
+  $('#lplay').textContent = L.running ? 'Pause' : (L.elapsed ? 'Reprendre' : 'Démarrer');
+  if (full){
+    let t = 0;
+    $('#lsteps').innerHTML = L.sess.steps.map((x, k) => { const r = `<li style="${k<L.idx?'opacity:.45':''}${k===L.idx?';color:var(--accent);font-weight:700':''}"><span>${fmin(t)} · ${esc(x.label)}</span><span>${x.v} km/h · ${x.i} %</span></li>`; t += x.d; return r; }).join('');
+  }
+}
+
+/* ---------- journal ---------- */
+const RNAME = r => (RINFO[r] || {t:'Séance libre'}).t;
+RENDER.journal = () => {
+  const ss = [...S.sessions].sort((a,b) => a.date < b.date ? 1 : -1), ws = [...S.weights].sort((a,b) => a.date < b.date ? 1 : -1);
+  $('#v-journal').innerHTML = `<div class="spread"><h1>Journal</h1><button id="jadd">Ajouter une séance</button></div>
+    <p class="mute">${ss.length} séance${ss.length>1?'s':''} · ${r1(ss.reduce((a,s)=>a+s.dist,0))} km · ${ss.reduce((a,s)=>a+s.kcal,0)} kcal au total</p>
+    <div class="card"><div class="scroll"><table><thead><tr><th>Date</th><th>Séance</th><th>Durée</th><th>km</th><th>kcal</th><th>FC</th><th>RPE</th><th></th></tr></thead><tbody>
+    ${ss.map(s => `<tr><td>${esc(fdate(s.date))}</td><td>${esc(s.title || RNAME(s.role))}${s.note ? `<br><small>${esc(s.note)}</small>` : ''}${s.testHr ? `<br><small>Test : ${s.testHr} bpm</small>` : ''}</td><td>${fmin(s.dur)}</td><td>${s.dist}</td><td>${s.kcal}</td><td>${s.avgHr || '–'}</td><td>${s.rpe || '–'}</td><td><button class="ghost" data-del="${s.id}" aria-label="Supprimer" style="min-height:36px;padding:4px 10px">×</button></td></tr>`).join('') || '<tr><td colspan="8" class="mute">Aucune séance pour l\'instant.</td></tr>'}
+    </tbody></table></div></div>
+    <h2>Pesées</h2><div class="card"><div class="scroll"><table><thead><tr><th>Date</th><th>Poids</th><th></th></tr></thead><tbody>
+    ${ws.map(w => `<tr><td>${esc(fdate(w.date))}</td><td>${w.kg} kg</td><td><button class="ghost" data-wdel="${w.date}" style="min-height:36px;padding:4px 10px" aria-label="Supprimer">×</button></td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="fields" style="margin-top:10px"><div><label for="jwd">Date</label><input id="jwd" type="date" value="${today()}"></div><div><label for="jwk">Poids (kg)</label><input id="jwk" type="number" step="0.1"></div></div>
+    <div class="row" style="margin-top:10px"><button id="jwadd">Ajouter la pesée</button></div></div>`;
+  $('#jadd').onclick = manualSession;
+  $('#v-journal').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (b.dataset.armed) { S.sessions = S.sessions.filter(s => s.id !== b.dataset.del); save(); RENDER.journal(); } else { b.dataset.armed = 1; b.textContent = 'Supprimer ?'; } });
+  $('#v-journal').querySelectorAll('[data-wdel]').forEach(b => b.onclick = () => { S.weights = S.weights.filter(w => w.date !== b.dataset.wdel); save(); RENDER.journal(); });
+  $('#jwadd').onclick = () => { const d = $('#jwd').value, k = parseFloat($('#jwk').value); if (!d || !(k > 30)) return toast('Date ou poids manquant'); S.weights = S.weights.filter(w => w.date !== d); S.weights.push({date:d, kg:k}); save(); RENDER.journal(); };
+};
+function manualSession(){
+  const pd = planDays().filter(d => d.date <= today() && !doneOn(d.date).length).slice(-6);
+  modal(`<h2 style="margin-top:0">Ajouter une séance</h2><p class="mute">Pour une séance faite sans l'appli (par exemple avec l'appli Merach).</p>
+    <div class="fields"><div><label for="md0">Date</label><input id="md0" type="date" value="${today()}"></div>
+    <div><label for="mr">Type</label><select id="mr">${Object.keys(RINFO).map(k => `<option value="${k}">${RINFO[k].t}</option>`).join('')}<option value="libre">Séance libre</option></select></div>
+    <div><label for="mdu">Durée (min)</label><input id="mdu" type="number" value="60"></div><div><label for="mdi">Distance (km)</label><input id="mdi" type="number" step="0.01"></div>
+    <div><label for="mk0">kcal (vide = calcul)</label><input id="mk0" type="number"></div><div><label for="mhr">FC moyenne</label><input id="mhr" type="number"></div>
+    <div><label for="mrpe">Ressenti 1–10</label><input id="mrpe" type="number" min="1" max="10" value="5"></div><div><label for="mpl">Séance du plan</label><select id="mpl"><option value="">Aucune</option>${pd.map(d => `<option value="${d.date}">${esc(fdate(d.date))} · ${esc(RNAME(d.role))}</option>`).join('')}</select></div></div>
+    <label for="mno">Remarque</label><input id="mno">
+    <div class="row" style="margin-top:14px"><button class="primary" id="msave">Enregistrer</button><button data-close class="ghost">Annuler</button></div>`);
+  $('#mpl').onchange = () => { const d = pd.find(x => x.date === $('#mpl').value); if (d) { $('#md0').value = d.date; $('#mr').value = d.role; } };
+  $('#msave').onclick = () => {
+    const dur = (+$('#mdu').value||0)*60, dist = +$('#mdi').value || 0, v = dur ? dist/(dur/3600) : 0;
+    const s = {id:uid(), date:$('#md0').value || today(), planDate:$('#mpl').value || null, role:$('#mr').value, title:RNAME($('#mr').value), dur, dist:r1(dist),
+      kcal: +$('#mk0').value || Math.round(kcalMin(v, 2, curWeight())*dur/60), avgHr: +$('#mhr').value || null, rpe: +$('#mrpe').value || null, note:$('#mno').value.trim(), avgSpeed:r1(v), source:'manuel'};
+    if (!dur) return toast('Indiquez la durée');
+    S.sessions.push(s); adapt({...s, workZone:2}); save(); closeModal(); RENDER.journal(); toast('Séance ajoutée');
+  };
+}
+
+/* ---------- progrès ---------- */
+function lineChart(el, series, o={}){
+  const draw = () => {
+    const W = el.clientWidth || 600, H = 220, pl = 40, pr = 12, pt = 12, pb = 26;
+    const all = series.flatMap(s => s.pts); if (!all.length) { el.style.height = '50px'; el.setAttribute('viewBox', `0 0 ${W} 50`); el.innerHTML = `<text x="0" y="30">Pas encore de données</text>`; return; }
+    el.style.height = '';
+    let x0 = Math.min(...all.map(p=>p[0])), x1 = Math.max(...all.map(p=>p[0])); if (x1 === x0) { x0 -= 864e5*3; x1 += 864e5*3; }
+    let y0 = Math.min(...all.map(p=>p[1])), y1 = Math.max(...all.map(p=>p[1])); const pad = (y1-y0)*.15 || Math.abs(y1)*.1 || 1; y0 -= pad; y1 += pad;
+    const X = x => pl + (x-x0)/(x1-x0)*(W-pl-pr), Y = y => pt + (1-(y-y0)/(y1-y0))*(H-pt-pb);
+    const ticks = 4, g = [];
+    for (let k=0;k<=ticks;k++){ const v = y0 + (y1-y0)*k/ticks; g.push(`<line x1="${pl}" x2="${W-pr}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${pl-6}" y="${Y(v)+4}" text-anchor="end">${o.fmt ? o.fmt(v) : Math.round(v)}</text>`); }
+    const xl = [x0, (x0+x1)/2, x1].map((x,k) => { const d = new Date(x); return `<text x="${X(x)}" y="${H-6}" text-anchor="${['start','middle','end'][k]}">${d.getDate()} ${MONTHS[d.getMonth()]}</text>`; }).join('');
+    el.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    el.innerHTML = `<g class="grid">${g.join('')}</g>${xl}` + series.map(s => s.pts.length ? `<polyline fill="none" stroke="${s.c}" stroke-width="${s.w||2.5}" ${s.dash?'stroke-dasharray="6 5"':''} points="${s.pts.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')}"/>${s.dots===false?'':s.pts.map(p=>`<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="3.5" fill="${s.c}"/>`).join('')}` : '').join('');
+  };
+  draw(); new ResizeObserver(draw).observe(el);
+}
+function linreg(pts){ const n = pts.length; if (n < 2) return null; const mx = pts.reduce((a,p)=>a+p[0],0)/n, my = pts.reduce((a,p)=>a+p[1],0)/n;
+  const b = pts.reduce((a,p)=>a+(p[0]-mx)*(p[1]-my),0) / (pts.reduce((a,p)=>a+(p[0]-mx)**2,0) || 1); return {b, a: my - b*mx}; }
+function weeksAgg(n){
+  const t = parse(today()), mon = addDays(t, -((t.getDay()+6)%7)), out = [];
+  for (let k=n-1;k>=0;k--){ const a = addDays(mon, -7*k), from = ymd(a), to = ymd(addDays(a,6)), ss = S.sessions.filter(s => s.date >= from && s.date <= to);
+    out.push({label:`${a.getDate()} ${MONTHS[a.getMonth()]}`, min:Math.round(ss.reduce((x,s)=>x+s.dur,0)/60), km:r1(ss.reduce((x,s)=>x+s.dist,0)), kcal:ss.reduce((x,s)=>x+s.kcal,0), n:ss.length}); }
+  return out;
+}
+RENDER.progres = () => {
+  const p = S.profile, t = today(), ws = [...S.weights].sort((a,b)=>a.date<b.date?-1:1), pts = ws.map(w => [parse(w.date).getTime(), w.kg]);
+  const recent = pts.filter(q => q[0] >= parse(t).getTime() - 35*864e5), lr = linreg(recent.length >= 2 ? recent : pts);
+  let proj = 'Ajoutez des pesées pour voir la tendance.';
+  if (lr && lr.b < 0){ const at = (p.target - lr.a)/lr.b, d = new Date(at), perW = r1(-lr.b*7*864e5);
+    proj = `Tendance : −${perW} kg par semaine. À ce rythme, ${p.target} kg vers le <b>${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}</b>.`; }
+  else if (lr) proj = 'Le poids ne baisse pas encore sur les dernières semaines : regardez la régularité et l\'alimentation.';
+  const pl = planDays(), past = pl.filter(d => d.date < t), done = past.filter(d => doneOn(d.date).length).length;
+  const reg = past.length ? Math.round(done/past.length*100) : 100;
+  const first = [p.start, ws[0]?.date, ...S.sessions.map(s=>s.date)].filter(Boolean).sort()[0];
+  const wa = weeksAgg(Math.max(1, Math.min(12, Math.ceil((parse(t) - parse(first))/6048e5) + 1))), maxMin = Math.max(60, ...wa.map(w=>w.min)), maxK = Math.max(500, ...wa.map(w=>w.kcal));
+  const totK = S.sessions.reduce((a,s)=>a+s.kcal,0);
+  let streak = 0; { const tt = parse(t), mon = addDays(tt, -((tt.getDay()+6)%7)); for (let k=1;k<60;k++){ const a = addDays(mon,-7*k), f = ymd(a), e = ymd(addDays(a,6)); if (S.sessions.filter(s=>s.date>=f&&s.date<=e).length >= Math.max(1, p.days.length-1)) streak++; else break; } }
+  const tests = S.sessions.filter(s => s.testHr).sort((a,b)=>a.date<b.date?-1:1);
+  const runs = S.sessions.filter(s => (s.role==='footing'||s.role==='longue') && s.workSpeed).sort((a,b)=>a.date<b.date?-1:1);
+  const eff = S.sessions.filter(s => s.avgHr && s.avgSpeed && s.role !== 'test').sort((a,b)=>a.date<b.date?-1:1);
+  $('#v-progres').innerHTML = `<h1>Progrès</h1>
+    <div class="grid" style="margin-top:12px">
+      <div class="stat"><b>${r1(p.weight - curWeight())} kg</b><span>perdus depuis le début</span></div>
+      <div class="stat"><b>${reg} %</b><span>séances du plan réalisées</span></div>
+      <div class="stat"><b>${streak}</b><span>semaines régulières d'affilée</span></div>
+      <div class="stat"><b>${r1(totK/7700)} kg</b><span>équivalent graisse brûlé (${totK} kcal)</span></div>
+    </div>
+    <h2>Poids</h2><div class="card"><svg class="chart" id="cw"></svg><div class="legend"><span><i style="background:var(--accent)"></i>pesées</span><span><i style="background:var(--teal)"></i>trajectoire visée</span></div><p>${proj}</p></div>
+    <h2>Volume par semaine</h2><div class="card"><div class="hbars">${wa.map(w => `<div class="r"><span>${w.label}</span><div class="t"><i style="width:${w.min/maxMin*100}%"></i></div><span>${w.min} min · ${w.km} km</span></div>`).join('')}</div></div>
+    <h2>Calories par semaine</h2><div class="card"><div class="hbars">${wa.map(w => `<div class="r"><span>${w.label}</span><div class="t"><i style="width:${w.kcal/maxK*100}%;background:var(--z4)"></i></div><span>${w.kcal} kcal</span></div>`).join('')}</div></div>
+    <h2>Forme cardio : FC à effort égal</h2><div class="card"><p class="mute">Mesurée lors des tests (15 min à 6 km/h, 5 %). Plus elle baisse, plus le cœur est efficace.</p><svg class="chart" id="ct"></svg>
+      ${tests.length >= 2 ? `<p>Depuis le premier test : <b>${tests[tests.length-1].testHr - tests[0].testHr} bpm</b>.</p>` : '<p class="mute">Il faut deux tests pour comparer. Il faut aussi un cardio connecté pendant le test, ou saisir la FC moyenne.</p>'}</div>
+    <h2>Allure en course</h2><div class="card"><svg class="chart" id="cs"></svg><p class="mute">Vitesse moyenne des blocs de course (footing et endurance longue).</p></div>
+    <h2>Efficacité : vitesse par battement</h2><div class="card"><svg class="chart" id="ce"></svg><p class="mute">Mètres parcourus par battement de cœur sur chaque séance. Ça monte quand la forme progresse.</p></div>
+    <h2>Ajustements du plan</h2><div class="card">${S.adjust.length ? S.adjust.slice().reverse().map(a => `<div class="note">${esc(fdate(a.date))} : ${esc(a.text)}</div>`).join('') : '<p class="mute">Aucun ajustement encore. Le plan s\'adapte après chaque séance selon votre ressenti, votre FC et les vitesses tenues.</p>'}
+      <p class="mute">Allures actuelles : marche ${S.refs.walk} · pente ${S.refs.hill} · footing ${S.refs.run} · fractionné ${S.refs.fast} km/h</p></div>`;
+  const st = parse(p.start).getTime(), en = st + nWeeks()*7*864e5;
+  lineChart($('#cw'), [{pts:[[st, p.weight],[en, p.target]], c:'var(--teal)', dash:true, dots:false, w:2}, {pts, c:'var(--accent)'}], {fmt:v=>r1(v)});
+  lineChart($('#ct'), [{pts:tests.map(s=>[parse(s.date).getTime(), s.testHr]), c:'var(--z5)'}]);
+  lineChart($('#cs'), [{pts:runs.map(s=>[parse(s.date).getTime(), s.workSpeed]), c:'var(--z2)'}], {fmt:v=>r1(v)});
+  lineChart($('#ce'), [{pts:eff.map(s=>[parse(s.date).getTime(), s.avgSpeed*1000/60/s.avgHr]), c:'var(--z3)'}], {fmt:v=>v.toFixed(2)});
+};
+
+/* ---------- réglages ---------- */
+RENDER.reglages = () => {
+  const p = S.profile, z = zones();
+  $('#v-reglages').innerHTML = `<h1>Réglages</h1>
+    <h2>Profil et objectif</h2><div class="card"><div class="fields">
+      <div><label for="pa">Âge</label><input id="pa" type="number" value="${p.age}"></div><div><label for="ph">Taille (cm)</label><input id="ph" type="number" value="${p.height}"></div>
+      <div><label for="pw">Poids de départ (kg)</label><input id="pw" type="number" step="0.1" value="${p.weight}"></div><div><label for="pt">Poids visé (kg)</label><input id="pt" type="number" step="0.1" value="${p.target}"></div>
+      <div><label for="pr">FC repos</label><input id="pr" type="number" value="${p.hrRest}"></div><div><label for="pm">FC max</label><input id="pm" type="number" value="${p.hrMax}"></div>
+      <div><label for="pvm">Vitesse max tapis</label><input id="pvm" type="number" step="0.5" value="${p.vmax}"></div><div><label for="pim">Pente max (%)</label><input id="pim" type="number" value="${p.imax}"></div>
+      <div><label for="ps">Début du plan</label><input id="ps" type="date" value="${p.start}"></div><div><label for="pmo">Durée (mois)</label><input id="pmo" type="number" min="2" max="12" value="${p.months}"></div>
+      <div><label for="pd">Durée séance (min)</label><input id="pd" type="number" step="5" value="${p.dur}"></div><div><label for="pho">Heure habituelle</label><input id="pho" type="time" value="${p.hour}"></div>
+    </div>
+    <label>Jours d'entraînement</label><div class="days">${[1,2,3,4,5,6,0].map(d => `<label><input type="checkbox" id="day${d}" value="${d}" ${p.days.includes(d)?'checked':''}>${DAYS[d]}</label>`).join('')}</div>
+    <div class="row" style="margin-top:14px"><button class="primary" id="psave">Enregistrer</button></div></div>
+    <h2>Zones cardio</h2><div class="card"><p class="mute">Méthode de Karvonen (FC de réserve), calculée avec FC repos ${p.hrRest} et FC max ${p.hrMax}.</p>
+      <div class="hbars">${[1,2,3,4,5].map(k => `<div class="r"><span>${ZN[k].split(' ')[0]}</span><div class="t"><i style="width:${(z[k][1]-p.hrRest)/(p.hrMax-p.hrRest)*100}%;background:${ZC[k]}"></i></div><span>${z[k][0]}–${z[k][1]}</span></div>`).join('')}</div></div>
+    <h2>Allures de référence</h2><div class="card"><p class="mute">Elles s'ajustent seules après chaque séance. Vous pouvez les corriger.</p><div class="fields">
+      <div><label for="rw">Marche rapide</label><input id="rw" type="number" step="0.1" value="${S.refs.walk}"></div><div><label for="rh">Marche en pente</label><input id="rh" type="number" step="0.1" value="${S.refs.hill}"></div>
+      <div><label for="rr">Footing</label><input id="rr" type="number" step="0.1" value="${S.refs.run}"></div><div><label for="rf">Fractionné</label><input id="rf" type="number" step="0.1" value="${S.refs.fast}"></div></div>
+      <div class="row" style="margin-top:12px"><button id="rsave">Enregistrer les allures</button></div></div>
+    <h2>Pendant la séance</h2><div class="card"><div class="days">
+      <label><input type="checkbox" id="sv" ${S.settings.voice?'checked':''}>Annonces vocales</label><label><input type="checkbox" id="sb" ${S.settings.beeps?'checked':''}>Bips</label><label><input type="checkbox" id="sa" ${S.settings.autoCtl?'checked':''}>Piloter le tapis</label></div>
+      <div class="row" style="margin-top:12px"><button id="tvoice">Tester la voix</button><button id="notif">Activer les notifications</button></div></div>
+    <h2>Tapis et montre</h2><div class="card">
+      <p><b>Tapis Merach T31.</b> L'appli utilise le Bluetooth standard des tapis (FTMS), celui de Kinomap ou Zwift. Fermez l'appli Merach avant de connecter : le tapis n'accepte qu'une connexion à la fois. Si le tapis ne se laisse pas piloter, l'appli passe en mode manuel et annonce les réglages.</p>
+      <p><b>Galaxy Watch Ultra.</b> La montre ne diffuse pas son cardio en Bluetooth d'origine. Installez sur la montre une appli Wear OS qui le fait (cherchez « heart rate broadcast » ou « HR BLE » dans le Play Store de la montre), puis touchez « Cardio ». Sinon l'appli prend le cardio des poignées si le tapis l'envoie, ou vous saisissez la FC moyenne à la fin.</p>
+      <p class="mute">Bluetooth : ${hasBT() ? 'disponible dans ce navigateur.' : 'indisponible ici. Ouvrez l\'appli dans Chrome sur Android.'}</p></div>
+    <h2>Données</h2><div class="card"><p class="mute">Tout est stocké sur cet appareil. Exportez régulièrement une sauvegarde.</p>
+      <div class="row"><button id="xjson">Sauvegarde (JSON)</button><button id="xcsv">Séances (CSV)</button><label class="btn" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Restaurer<input type="file" id="ximp" accept=".json,application/json" hidden></label><button class="danger" id="xreset">Tout effacer</button></div>
+      <textarea id="xout" rows="4" hidden aria-label="Export"></textarea></div>`;
+  $('#psave').onclick = () => {
+    const days = [0,1,2,3,4,5,6].filter(d => $('#day'+d).checked);
+    if (days.length < 2) return toast('Choisissez au moins 2 jours');
+    Object.assign(p, {age:+$('#pa').value, height:+$('#ph').value, weight:+$('#pw').value, target:+$('#pt').value, hrRest:+$('#pr').value, hrMax:+$('#pm').value,
+      vmax:+$('#pvm').value, imax:+$('#pim').value, start:$('#ps').value || p.start, months:Math.min(12, Math.max(2, +$('#pmo').value||6)), dur:Math.max(25, +$('#pd').value||60), hour:$('#pho').value || '18:30', days});
+    save(); toast('Profil enregistré, plan recalculé'); RENDER.reglages();
+  };
+  $('#rsave').onclick = () => { S.refs = {walk:+$('#rw').value, hill:+$('#rh').value, run:+$('#rr').value, fast:+$('#rf').value}; save(); toast('Allures enregistrées'); };
+  ['sv','sb','sa'].forEach(id => $('#'+id).onchange = () => { S.settings = {voice:$('#sv').checked, beeps:$('#sb').checked, autoCtl:$('#sa').checked}; save(); });
+  $('#tvoice').onclick = () => { beep(880,150,2); say('Bonjour ! Prochaine étape : course, 8 kilomètres heure, pente 1 pour cent.'); };
+  $('#notif').onclick = async () => { if (!('Notification' in window)) return toast('Notifications indisponibles ici');
+    const r = await Notification.requestPermission(); toast(r === 'granted' ? 'Notifications activées' : 'Notifications refusées'); if (r === 'granted') remind(true); };
+  $('#xjson').onclick = () => download(`coach-t31-${today()}.json`, JSON.stringify(S, null, 1), 'application/json');
+  $('#xcsv').onclick = () => { const h = ['date','type','duree_min','km','kcal','fc_moy','fc_max','vitesse_moy','rpe','test_fc','note'];
+    const rows = S.sessions.map(s => [s.date, s.title, r1(s.dur/60), s.dist, s.kcal, s.avgHr||'', s.maxHr||'', s.avgSpeed||'', s.rpe||'', s.testHr||'', (s.note||'').replace(/[;\n]/g,' ')].join(';'));
+    download(`seances-${today()}.csv`, '\ufeff' + [h.join(';'), ...rows].join('\n'), 'text/csv'); };
+  $('#ximp').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const d = JSON.parse(await f.text()); if (!d.profile || !d.sessions) throw 0; S = {...DEF(), ...d}; save(); toast('Données restaurées'); RENDER.reglages(); } catch(_) { toast('Fichier invalide'); } };
+  $('#xreset').onclick = e => { const b = e.target; if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Confirmer l\'effacement'; return; } S = DEF(); save(); clearLive(); toast('Données effacées'); RENDER.reglages(); };
+};
+function download(name, text, type){
+  try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); } catch(e) {}
+  const o = $('#xout'); if (o && name.endsWith('.json')) { o.hidden = false; o.value = text; }
+}
+/* rappel : notification à l'ouverture le jour d'une séance */
+function remind(force){
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const t = today(), pd = planDays().find(d => d.date === t);
+    if (!pd || doneOn(t).length) return;
+    if (!force && localStorage.getItem('coachT31.notified') === t) return;
+    localStorage.setItem('coachT31.notified', t);
+    const s = genSession(pd), body = `${s.title} · ${Math.round(s.total/60)} min, prévue à ${S.profile.hour}`;
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.ready.then(r => r.showNotification('Séance de tapis aujourd\'hui', {body, icon:'icon-192.png', tag:'seance'}));
+    else new Notification('Séance de tapis aujourd\'hui', {body});
+  } catch(e) {}
+}
+
+/* ---------- démarrage ---------- */
+renderConn(); route(); remind(false);
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}

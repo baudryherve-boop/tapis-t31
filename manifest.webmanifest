@@ -1,0 +1,2 @@
+{"name":"Coach tapis T31","short_name":"Coach T31","start_url":"./#today","scope":"./","display":"standalone","orientation":"portrait","background_color":"#0b1433","theme_color":"#0b1433","lang":"fr",
+"icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"},{"src":"icon.svg","sizes":"any","type":"image/svg+xml"}]}
