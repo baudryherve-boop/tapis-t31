@@ -287,7 +287,8 @@ function parseTreadmill(dv){
   Object.assign(BT.data, d, {at:Date.now()});
   if (d.hr && Date.now() - BT.hrAt > 5000) setHr(d.hr, 'tapis');
 }
-function setHr(v, src){ if (src !== 'tapis') BT.hrAt = Date.now(); BT.hr = v; BT.hrSrc = src; }
+function setHr(v, src){ if (src !== 'tapis') BT.hrAt = Date.now(); BT.hr = v; BT.hrSrc = src; BT.lastHrAt = Date.now(); showHr(); }
+function showHr(){ const b = $('#cH'); if (b && BT.hrDev) b.textContent = BT.hr ? `♥ ${BT.hr}` : 'Cardio…'; if (L.on && !L.running) drawLive(); }
 function cpWrite(bytes){
   if (!BT.cp) return Promise.resolve(false);
   BT.q = BT.q.then(() => (BT.cp.writeValueWithResponse ? BT.cp.writeValueWithResponse(new Uint8Array(bytes)) : BT.cp.writeValue(new Uint8Array(bytes))).then(()=>true)).catch(e => { console.warn('FTMS', e); return false; });
@@ -332,7 +333,8 @@ async function connectHr(){
     const dev = await navigator.bluetooth.requestDevice({filters:[{services:['heart_rate']}]});
     const ch = await (await (await dev.gatt.connect()).getPrimaryService('heart_rate')).getCharacteristic('heart_rate_measurement');
     ch.addEventListener('characteristicvaluechanged', e => { const v = e.target.value, f = v.getUint8(0); setHr(f & 1 ? v.getUint16(1, true) : v.getUint8(1), 'capteur'); });
-    await ch.startNotifications(); BT.hrDev = dev;
+    await ch.startNotifications(); BT.hrDev = dev; BT.hrName = dev.name || 'montre';
+    setTimeout(() => { if (BT.hrDev && !(BT.lastHrAt && Date.now() - BT.lastHrAt < 10000)) modal(`<h2 style="margin-top:0">Connecté, mais aucune FC reçue</h2><p>« ${esc(BT.hrName)} » est connecté mais n'envoie pas encore de battements.</p><ul><li>Sur la montre, l'appli doit être <b>ouverte et au premier plan</b>, avec une FC affichée.</li><li>Dans ses réglages, activez <b>Always On</b>.</li><li>Fermez les autres applis qui utilisent la montre comme capteur (Zwift, Kinomap…).</li><li>Touchez « Cardio » pour déconnecter, puis reconnectez.</li></ul><button data-close class="primary">Compris</button>`); }, 15000);
     dev.addEventListener('gattserverdisconnected', () => { BT.hrDev = null; renderConn(); });
     renderConn(); toast('Cardio connecté');
   } catch(e) { if (e.name !== 'NotFoundError') toast('Cardio : ' + e.message); }
@@ -342,7 +344,7 @@ function btHelp(){
   <p>En attendant, la séance marche en <b>mode manuel</b> : l'appli annonce chaque changement, vous réglez le tapis vous-même.</p><button data-close class="primary">Compris</button>`;
 }
 function renderConn(){
-  $('#conn').innerHTML = `<button class="pill ${BT.tread?'on':''}" id="cT">${BT.tread ? (BT.cp ? 'Tapis piloté' : 'Tapis (lecture)') : 'Tapis'}</button><button class="pill ${BT.hrDev?'on':''}" id="cH">${BT.hrDev ? 'Cardio' : 'Cardio'}</button>`;
+  $('#conn').innerHTML = `<button class="pill ${BT.tread?'on':''}" id="cT">${BT.tread ? (BT.cp ? 'Tapis piloté' : 'Tapis (lecture)') : 'Tapis'}</button><button class="pill ${BT.hrDev?'on':''}" id="cH">${BT.hrDev ? (BT.hr ? '♥ ' + BT.hr : 'Cardio…') : 'Cardio'}</button>`;
   $('#cT').onclick = () => BT.tread ? (BT.tread.gatt.disconnect()) : connectTread();
   $('#cH').onclick = () => BT.hrDev ? (BT.hrDev.gatt.disconnect()) : connectHr();
   $('#cT').style.minHeight = $('#cH').style.minHeight = '36px';
@@ -379,7 +381,7 @@ const tgtV = () => Math.min(S.profile.vmax, Math.max(1, r1((L.manualV ?? step().
 const tgtI = () => Math.min(S.profile.imax, Math.max(0, (L.manualI ?? step().i)));
 function curV(){ if (BT.tread && BT.data.speed != null && Date.now() - BT.data.at < 5000) return BT.data.speed; return L.running ? tgtV() : 0; }
 function curI(){ if (BT.tread && BT.data.incline != null && Date.now() - BT.data.at < 5000) return BT.data.incline; return tgtI(); }
-function curHr(){ return Date.now() - Math.max(BT.hrAt, BT.data.at||0) < 8000 ? BT.hr : (BT.hrSrc === 'tapis' && BT.data.hr ? BT.data.hr : 0); }
+function curHr(){ return BT.lastHrAt && Date.now() - BT.lastHrAt < 10000 ? BT.hr : 0; }
 let wake = null;
 async function keepAwake(on){ try { if (on && navigator.wakeLock && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => wake = null); } else if (!on && wake) { await wake.release(); wake = null; } } catch(e) {} }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && L.running) keepAwake(true); });
