@@ -105,3 +105,19 @@ svg.chart .grid line{stroke:var(--line)}
 .note.warn{border-color:var(--z4)}
 @media(max-width:600px){table{font-size:13px}main{padding:12px}.week .day{grid-template-columns:54px minmax(0,1fr) auto}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+/* compte à rebours circulaire */
+.ringwrap{display:grid;grid-template-columns:56px minmax(0,1fr) 56px;align-items:end;gap:4px}
+.ring{width:100%;max-width:340px;margin:0 auto;display:block}
+.ring-bg{fill:none;stroke:#0d1840;stroke-width:10}
+.ring-in{fill:#0f1b47}
+.ring-fg{fill:none;stroke-width:10;stroke-linecap:round;transition:stroke-dasharray .9s linear}
+.ring-big{fill:var(--ink);font:800 50px "Red Hat Display",sans-serif}
+.ring-sm{fill:var(--mute);font:500 17px "Red Hat Text",sans-serif}
+.ringbtn{background:transparent;border:0;font:500 20px "Red Hat Text",sans-serif;color:var(--ink);padding:6px 0;min-height:48px}
+/* pente */
+.slope{width:96px;height:56px;flex:none}
+.sl-ground{stroke:var(--line);stroke-width:3;stroke-linecap:round}
+.sl-deck{fill:var(--teal)}
+.sl-man{fill:var(--accent)}
+#sdeck{transition:transform .8s}
+.leaflet-container{background:#0d1840}

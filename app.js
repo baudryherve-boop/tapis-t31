@@ -369,11 +369,12 @@ const sayNum = x => String(x).replace('.', ' virgule ');
 const L = {on:false};
 function startFromPlan(pd){ newLive(genSession(pd), pd.date); }
 function newLive(sess, planDate){
-  Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, kcal:0, hrs:[], track:[], testHrs:[], offV:0, offI:0, manualV:null, manualI:null, alertAt:0, outAt:0, workV:[], startedAt:new Date().toISOString()});
+  Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, kcal:0, hrs:[], hrLine:[], track:[], ann10:0, lastBeep:null, testHrs:[], offV:0, offI:0, manualV:null, manualI:null, alertAt:0, outAt:0, workV:[], startedAt:new Date().toISOString()});
   location.hash = 'live'; if (location.hash === '#live') RENDER.live();
 }
 function loadLive(){ try { return JSON.parse(localStorage.getItem(LIVEKEY)); } catch(e) { return null; } }
 function saveLive(){ try { localStorage.setItem(LIVEKEY, JSON.stringify({...L, running:false})); } catch(e) {} }
+function leaveLive(){ LMAP = null; }
 function clearLive(){ try { localStorage.removeItem(LIVEKEY); } catch(e) {} }
 function resumeLive(x){ Object.assign(L, x, {on:true, running:false}); location.hash = 'live'; RENDER.live(); }
 const step = () => L.sess.steps[L.idx];
@@ -394,7 +395,7 @@ function announce(){
   const s = step(); if (!s) return;
   beep(1046, 200, 2);
   const auto = BT.cp && S.settings.autoCtl;
-  say(`${s.label}. ${fmin(s.d).replace(':00','')} minutes. ${auto ? 'Le tapis passe' : 'Réglez'} à ${sayNum(s.v)} kilomètres heure, pente ${s.i} pour cent.`);
+  say(`${s.label}${s.endKm != null ? '' : '. ' + fmin(s.d).replace(':00','') + ' minutes'}. ${auto ? 'Le tapis passe' : 'Réglez'} à ${sayNum(s.v)} kilomètres heure, pente ${s.i} pour cent.`);
 }
 let tick = null;
 function startTimer(){ clearInterval(tick); tick = setInterval(onTick, 1000); }
@@ -412,7 +413,7 @@ async function pause(){
   say('Pause.'); drawLive();
 }
 function nextStep(skip){
-  L.idx++; L.stepT = 0; L.manualV = L.manualI = null;
+  L.idx++; L.stepT = 0; L.manualV = L.manualI = null; L.ann10 = 0; L.lastBeep = null;
   if (L.idx >= L.sess.steps.length) return finish();
   announce(); applyStep(); drawLive(true);
 }
@@ -435,11 +436,13 @@ function onTick(){
     if (s.z >= 2 && hr < zr[0] - 8) { L.outLo = (L.outLo||0) + 1; if (L.outLo > 60 && Date.now() - L.alertAt > 180000){ L.alertAt = Date.now(); beep(660, 150, 1); say('Vous êtes sous la zone visée, vous pouvez accélérer légèrement.'); } }
     else L.outLo = 0;
   }
-  const rem = s.d - L.stepT;
-  if (rem === 10 && L.sess.steps[L.idx+1]) { const n = L.sess.steps[L.idx+1]; say(`Dans 10 secondes : ${n.label}, ${sayNum(n.v)} kilomètres heure.`); }
-  if (rem <= 3 && rem > 0) beep(rem === 1 ? 990 : 660, 120);
+  if (hr && L.elapsed % 2 === 0) (L.hrLine = L.hrLine || []).push([L.elapsed, hr]);
+  if (s.endKm == null && L.sess.gpx && L.idx === 0) L.sess.gpx.warmKm = L.dist; // distance faite pendant l'échauffement
+  const rem = stepRem();
+  if (rem <= 10 && !L.ann10 && L.sess.steps[L.idx+1] && L.stepT > 5) { L.ann10 = 1; const n = L.sess.steps[L.idx+1]; say(`Dans 10 secondes : ${n.label}, ${sayNum(n.v)} kilomètres heure.`); }
+  if (rem <= 3 && rem > 0 && rem !== L.lastBeep) { L.lastBeep = rem; beep(rem === 1 ? 990 : 660, 120); }
   if (rem <= 0) return nextStep();
-  if (s.d >= 240 && L.stepT === Math.floor(s.d/2)) say(`Mi-étape. ${hr ? 'Cardio ' + hr + '.' : ''}`);
+  if (s.endKm == null && s.d >= 240 && L.stepT === Math.floor(s.d/2)) say(`Mi-étape. ${hr ? 'Cardio ' + hr + '.' : ''}`);
   drawLive();
 }
 function adjust(dv, di){
@@ -497,29 +500,57 @@ function adapt(s){
 }
 RENDER.live = () => {
   if (!L.on){
-    const np = nextPlanned();
-    $('#v-live').innerHTML = `<h1>Séance</h1><p class="mute">Lancez la séance du jour ou une séance libre.</p>
+    const np = nextPlanned(), routes = S.routes || [];
+    $('#v-live').innerHTML = `<h1>Séance</h1><p class="mute">Lancez la séance du jour, une séance libre ou un parcours GPX.</p>
       <div class="card">${np ? `<h3>Prochaine séance prévue : ${esc(genSession(np).title)}</h3><p class="mute">${esc(fdate(np.date))}</p><button class="primary" id="lgo">Démarrer</button>` : ''}</div>
+      <div class="card"><h3>Parcours GPX</h3><p class="mute">Importez la trace d'une rando ou d'une course : le tapis reproduit ses montées (les descentes passent à 0 %), avec la carte et le dénivelé pendant la séance.</p>
+        <label class="btn" style="display:inline-flex;align-items:center;margin:8px 0;color:var(--ink)">Importer un fichier .gpx<input type="file" id="gpxf" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden></label>
+        <div id="gpxlist">${routes.map((r,k) => `<div class="spread" style="padding:8px 0;border-top:1px solid var(--line)"><span><b>${esc(r.name)}</b><br><small>${r.km} km · D+ ${r.dplus} m</small></span><span class="row"><button data-gr="${k}">Choisir</button><button class="ghost" data-gd="${k}" aria-label="Supprimer" style="padding:6px 12px">×</button></span></div>`).join('')}</div>
+        <div id="gpxcfg"></div></div>
       <div class="card"><h3>Séance libre</h3><div class="fields"><div><label for="fv">Vitesse (km/h)</label><input id="fv" type="number" step="0.1" value="${S.refs.walk}"></div><div><label for="fi">Pente (%)</label><input id="fi" type="number" value="2"></div><div><label for="fd">Durée (min)</label><input id="fd" type="number" value="30"></div></div>
       <div class="row" style="margin-top:12px"><button id="lfree">Démarrer la séance libre</button></div></div>
-      <div class="card"><h3>Connexions</h3><p class="mute">Allumez le tapis, fermez l'appli Merach, puis touchez « Tapis » en haut. Pour la Galaxy Watch, il faut une appli montre qui diffuse le cardio en Bluetooth (voir Réglages). Les capteurs des poignées passent par le tapis s'il les transmet.</p>
+      <div class="card"><h3>Connexions</h3><p class="mute">Allumez le tapis, fermez l'appli Merach, puis touchez « Tapis » en haut. Pour la Galaxy Watch, lancez Heart for Bluetooth sur la montre puis touchez « Cardio ».</p>
       <div class="row"><button id="lct">Connecter le tapis</button><button id="lch">Connecter le cardio</button></div></div>`;
     if (np) $('#lgo').onclick = () => startFromPlan(np);
     $('#lct').onclick = connectTread; $('#lch').onclick = connectHr;
+    $('#gpxf').onchange = async e => { const f = e.target.files[0]; if (!f) return;
+      try { const r = parseGpx(await f.text(), f.name.replace(/\.gpx$/i,'')); S.routes = [r, ...(S.routes||[])].slice(0, 8); save(); RENDER.live(); gpxConfig(0); }
+      catch(err) { toast(err.message || 'Fichier GPX illisible'); } };
+    $('#v-live').querySelectorAll('[data-gr]').forEach(b => b.onclick = () => gpxConfig(+b.dataset.gr));
+    $('#v-live').querySelectorAll('[data-gd]').forEach(b => b.onclick = () => { S.routes.splice(+b.dataset.gd, 1); save(); RENDER.live(); });
     $('#lfree').onclick = () => { const v = +$('#fv').value || 6, i = +$('#fi').value || 0, d = +$('#fd').value || 30;
-      newLive({date:today(), role:'libre', title:'Séance libre', desc:'', total:d*60, steps:[{d:180, v:4.8, i:1, z:1, label:'Échauffement'}, {d:Math.max(60,(d-5)*60), v, i, z:v>=7.5?2:2, label:'Séance libre', work:true}, {d:120, v:4.5, i:0, z:1, label:'Retour au calme'}]}, null); };
+      newLive({date:today(), role:'libre', title:'Séance libre', desc:'', total:d*60, steps:[{d:180, v:4.8, i:1, z:1, label:'Échauffement'}, {d:Math.max(60,(d-5)*60), v, i, z:2, label:'Séance libre', work:true}, {d:120, v:4.5, i:0, z:1, label:'Retour au calme'}]}, null); };
     return;
   }
+  const G = L.sess.gpx;
   $('#v-live').innerHTML = `<div class="live">
-    <div class="now" id="lnow"><div class="spread"><span class="kicker" id="lstepn"></span><small id="ltot"></small></div><h2 id="llabel" style="margin:4px 0 6px"></h2>
-      <div class="spread"><div class="steptime" id="lrem"></div><div style="text-align:right"><small>suivant</small><div id="lnext"></div></div></div>
-      <div class="bar"><i id="lbar"></i></div></div>
+    <div class="now" id="lnow">
+      <div class="spread"><span class="kicker" id="lstepn"></span><small id="lnext"></small></div>
+      <h2 id="llabel" style="margin:4px 0 0;text-align:center"></h2>
+      <div class="ringwrap">
+        ${G ? '<span></span>' : '<button class="ringbtn" id="lm30" aria-label="Retirer 30 secondes">−30</button>'}
+        <svg viewBox="0 0 220 220" class="ring" aria-hidden="true">
+          <circle cx="110" cy="110" r="78" class="ring-in"/>
+          <circle cx="110" cy="110" r="98" class="ring-bg"/>
+          <circle cx="110" cy="110" r="98" class="ring-fg" id="rfg" transform="rotate(-90 110 110)"/>
+          <circle r="9" id="rdot" cx="110" cy="12"/>
+          <text x="110" y="76" text-anchor="middle" class="ring-sm" id="rstep"></text>
+          <text x="110" y="128" text-anchor="middle" class="ring-big" id="rrem"></text>
+          <text x="110" y="162" text-anchor="middle" class="ring-sm" id="rtot"></text>
+        </svg>
+        ${G ? '<span></span>' : '<button class="ringbtn" id="lp30" aria-label="Ajouter 30 secondes">+30</button>'}
+      </div>
+    </div>
+    ${G ? `<div class="card" style="padding:0;overflow:hidden"><div id="gmap" style="height:240px"></div></div>
+      <div class="card"><div class="spread"><h3>Dénivelé</h3><small id="gpos"></small></div><svg class="chart" id="gele" style="height:150px"></svg></div>` : ''}
     <div class="metrics">
       <div class="m"><small>Vitesse</small><div><span class="big" id="mv"></span><span class="unit">km/h</span></div><div class="tgt" id="mvt"></div></div>
-      <div class="m"><small>Pente</small><div><span class="big" id="mi"></span><span class="unit">%</span></div><div class="tgt" id="mit"></div></div>
+      <div class="m"><small>Pente</small><div class="spread" style="flex-wrap:nowrap"><div><span class="big" id="mi"></span><span class="unit">%</span></div>
+        <svg viewBox="0 0 120 70" class="slope" aria-hidden="true"><line x1="6" y1="62" x2="114" y2="62" class="sl-ground"/><g id="sdeck"><rect x="10" y="52" width="100" height="10" rx="5" class="sl-deck"/><circle cx="96" cy="46" r="5" class="sl-man"/><line x1="96" y1="51" x2="96" y2="52" class="sl-ground"/></g></svg></div><div class="tgt" id="mit"></div></div>
       <div class="m hr"><small>Cardio</small><div><span class="big" id="mh"></span><span class="unit">bpm</span></div><div class="tgt" id="mht"></div><div class="zonestrip"><i class="z1"></i><i class="z2"></i><i class="z3"></i><i class="z4"></i><i class="z5"></i><b id="mhz"></b></div></div>
       <div class="m"><small>Distance · kcal</small><div><span class="big" id="md" style="font-size:clamp(34px,9vw,56px)"></span><span class="unit">km</span></div><div class="tgt" id="mk"></div></div>
     </div>
+    <div class="card"><div class="spread"><h3>Fréquence cardiaque</h3><small id="hrstat"></small></div><svg class="chart" id="hrc" style="height:160px"></svg></div>
     <div class="adj"><button data-a="v-">− 0,5<br><small>km/h</small></button><button data-a="v+">+ 0,5<br><small>km/h</small></button><button data-a="i-">− 1<br><small>% pente</small></button><button data-a="i+">+ 1<br><small>% pente</small></button></div>
     <div class="ctrls"><button class="primary" id="lplay"></button><button id="lskip">Étape suivante</button><button class="danger" id="lstop">Terminer</button></div>
     <div class="card"><h3>Profil</h3>${profileBars(L.sess)}<ul class="next" id="lsteps"></ul></div>
@@ -527,31 +558,201 @@ RENDER.live = () => {
   $('#lplay').onclick = () => L.running ? pause() : play();
   $('#lskip').onclick = () => nextStep(true);
   $('#lstop').onclick = () => { if (L.elapsed < 60) { L.on = false; clearLive(); clearInterval(tick); location.hash = 'today'; return; } finish(); };
+  if (!G){ $('#lm30').onclick = () => shiftStep(-30); $('#lp30').onclick = () => shiftStep(30); }
   $('#v-live').querySelector('.adj').onclick = e => { const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a; adjust(a==='v+'?.5:a==='v-'?-.5:0, a==='i+'?1:a==='i-'?-1:0); };
+  if (G) { gpxMap(); }
+  const hc = $('#hrc'); new ResizeObserver(() => drawHrChart()).observe(hc);
   drawLive(true);
 };
+function shiftStep(sec){
+  const s = step(); if (!s) return;
+  const nd = Math.max(L.stepT + 5, s.d + sec); L.sess.total += nd - s.d; s.d = nd; drawLive();
+}
+/* temps restant de l'étape : au chrono, ou à la distance pour un parcours GPX */
+const gd = () => L.dist - ((L.sess.gpx && L.sess.gpx.warmKm) || 0);
+function stepRem(){
+  const s = step(); if (!s) return 0;
+  if (s.endKm != null) { const v = Math.max(curV() || tgtV(), .5); return Math.max(0, Math.ceil((s.endKm - gd())/v*3600)); }
+  return s.d - L.stepT;
+}
+function stepFrac(){
+  const s = step(); if (!s) return 0;
+  if (s.endKm != null) return Math.min(1, Math.max(0, (gd() - s.startKm)/(s.endKm - s.startKm)));
+  return Math.min(1, L.stepT/s.d);
+}
+function totalRem(){
+  if (L.sess.gpx) { const v = Math.max(curV() || tgtV(), .5), s = step(); return Math.max(0, (L.sess.gpx.km - Math.max(0, gd()))/v*3600 + (s && s.endKm == null ? s.d - L.stepT : 0)); }
+  return L.sess.total - L.elapsed;
+}
 function drawLive(full){
   if (!L.on || !$('#lnow')) return;
   const s = step(); if (!s) return;
   const n = L.sess.steps[L.idx+1], hr = curHr(), z = hr ? zoneOf(hr) : 0, zr = zones()[s.z];
-  $('#lstepn').textContent = `Étape ${L.idx+1}/${L.sess.steps.length} · ${ZN[s.z]}`;
-  $('#ltot').textContent = `${fmin(L.elapsed)} / ${fmin(L.sess.total)}`;
+  $('#lstepn').textContent = ZN[s.z];
   $('#llabel').textContent = s.label;
-  $('#lrem').textContent = fmin(s.d - L.stepT);
-  $('#lnext').textContent = n ? `${n.v} km/h · ${n.i} %` : 'fin';
-  $('#lbar').style.width = (L.stepT/s.d*100) + '%';
+  $('#lnext').textContent = n ? `ensuite ${n.v} km/h · ${n.i} %` : 'dernière étape';
+  const C = 2*Math.PI*98, rem = 1 - stepFrac(), ang = (-90 + 360*rem) * Math.PI/180;
+  const fg = $('#rfg'); fg.style.strokeDasharray = `${C*rem} ${C}`; fg.style.stroke = ZC[s.z];
+  const dot = $('#rdot'); dot.setAttribute('cx', 110 + 98*Math.cos(ang)); dot.setAttribute('cy', 110 + 98*Math.sin(ang)); dot.style.fill = ZC[s.z];
+  $('#rstep').textContent = `${L.idx+1}/${L.sess.steps.length}`;
+  $('#rrem').textContent = s.endKm != null ? `${Math.max(0, Math.round((s.endKm - gd())*1000))} m` : fmin(stepRem());
+  $('#rtot').textContent = fmin(totalRem());
   $('#lnow').style.borderColor = ZC[s.z];
   $('#mv').textContent = r1(curV()).toFixed(1); $('#mvt').textContent = `cible ${tgtV()} km/h${L.manualV!=null?' (ajustée)':''}`;
-  $('#mi').textContent = Math.round(curI()); $('#mit').textContent = `cible ${tgtI()} %`;
+  const ci = curI(); $('#mi').textContent = Math.round(ci); $('#mit').textContent = `cible ${tgtI()} %`;
+  $('#sdeck').setAttribute('transform', `rotate(${-Math.atan(ci/100)*180/Math.PI*2.2} 12 62)`);
   $('#mh').textContent = hr || '–'; $('#mh').style.color = z ? ZC[z] : '';
   $('#mht').textContent = `zone visée ${zr[0]}–${zr[1]}`;
   const zz = zones(), lo = zz[1][0], hi = S.profile.hrMax; $('#mhz').style.left = hr ? `calc(${Math.min(100, Math.max(0, (hr-lo)/(hi-lo)*100))}% - 2px)` : '-10px';
   $('#md').textContent = r1(L.dist).toFixed(1); $('#mk').textContent = `${Math.round(L.kcal)} kcal`;
   $('#lplay').textContent = L.running ? 'Pause' : (L.elapsed ? 'Reprendre' : 'Démarrer');
+  if (full || L.elapsed % 2 === 0) drawHrChart();
+  if (L.sess.gpx) gpxProgress();
   if (full){
     let t = 0;
-    $('#lsteps').innerHTML = L.sess.steps.map((x, k) => { const r = `<li style="${k<L.idx?'opacity:.45':''}${k===L.idx?';color:var(--accent);font-weight:700':''}"><span>${fmin(t)} · ${esc(x.label)}</span><span>${x.v} km/h · ${x.i} %</span></li>`; t += x.d; return r; }).join('');
+    $('#lsteps').innerHTML = L.sess.steps.map((x, k) => { const r = `<li style="${k<L.idx?'opacity:.45':''}${k===L.idx?';color:var(--accent);font-weight:700':''}"><span>${x.endKm != null ? r1(x.startKm)+' km' : fmin(t)} · ${esc(x.label)}</span><span>${x.v} km/h · ${x.i} %</span></li>`; t += x.d; return r; }).join('');
   }
+}
+/* graphique FC : 20 dernières minutes, bandes de zones en fond */
+function drawHrChart(){
+  const el = $('#hrc'); if (!el) return;
+  const W = el.clientWidth || 600, H = 160, pl = 34, pr = 8, pt = 6, pb = 20, zz = zones();
+  const y0 = zz[1][0] - 10, y1 = S.profile.hrMax + 5;
+  const pts = (L.hrLine || []), tEnd = Math.max(L.elapsed, 60), win = 1200, tStart = Math.max(0, tEnd - win);
+  const X = t => pl + (t - tStart)/(tEnd - tStart)*(W-pl-pr), Y = v => pt + (1 - (Math.min(y1, Math.max(y0, v)) - y0)/(y1-y0))*(H-pt-pb);
+  const bands = [1,2,3,4,5].map(k => `<rect x="${pl}" width="${W-pl-pr}" y="${Y(k===5?y1:zz[k][1])}" height="${Y(k===1?y0:zz[k][0]) - Y(k===5?y1:zz[k][1])}" fill="${ZC[k]}" opacity=".16"/><text x="${pl-4}" y="${Y(zz[k][0])+4}" text-anchor="end">${zz[k][0]}</text>`).join('');
+  const sz = step() ? zones()[step().z] : null;
+  const target = sz ? `<rect x="${pl}" width="${W-pl-pr}" y="${Y(sz[1])}" height="${Y(sz[0])-Y(sz[1])}" fill="none" stroke="var(--ink)" stroke-dasharray="4 4" opacity=".6"/>` : '';
+  const vis = pts.filter(p => p[0] >= tStart);
+  const line = vis.length > 1 ? `<polyline fill="none" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round" points="${vis.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ')}"/>` : `<text x="${W/2}" y="${H/2}" text-anchor="middle">${curHr() ? 'La courbe démarre avec la séance' : 'En attente du cardio'}</text>`;
+  const last = vis[vis.length-1], dot = last ? `<circle cx="${X(last[0])}" cy="${Y(last[1])}" r="5" fill="${ZC[zoneOf(last[1])]}" stroke="var(--bg)" stroke-width="2"/>` : '';
+  const xl = [tStart, tEnd].map((t,k) => `<text x="${X(t)}" y="${H-4}" text-anchor="${k?'end':'start'}">${fmin(t)}</text>`).join('');
+  el.setAttribute('viewBox', `0 0 ${W} ${H}`); el.innerHTML = bands + target + line + dot + xl;
+  const hs = L.hrs || []; $('#hrstat').textContent = hs.length ? `moy. ${Math.round(hs.reduce((a,b)=>a+b,0)/hs.length)} · max ${Math.max(...hs)}` : '';
+}
+
+/* ---------- parcours GPX ---------- */
+function hav(a, b){ const R = 6371, r = Math.PI/180, dLa = (b[0]-a[0])*r, dLo = (b[1]-a[1])*r; const x = Math.sin(dLa/2)**2 + Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dLo/2)**2; return 2*R*Math.asin(Math.sqrt(x)); }
+function parseGpx(text, fname){
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (doc.querySelector('parsererror')) throw new Error('Fichier GPX illisible');
+  let nodes = [...doc.getElementsByTagName('trkpt')]; if (nodes.length < 2) nodes = [...doc.getElementsByTagName('rtept')];
+  if (nodes.length < 2) throw new Error('Aucune trace dans ce fichier');
+  let pts = nodes.map(n => { const e = n.getElementsByTagName('ele')[0]; return [+n.getAttribute('lat'), +n.getAttribute('lon'), e ? +e.textContent : null]; }).filter(p => isFinite(p[0]) && isFinite(p[1]));
+  if (pts.every(p => p[2] == null)) throw new Error('La trace n\'a pas d\'altitudes : impossible de calculer les pentes');
+  let lastE = pts.find(p => p[2] != null)[2]; pts.forEach(p => { if (p[2] == null) p[2] = lastE; else lastE = p[2]; });
+  let d = 0; pts = pts.map((p, k) => { if (k) d += hav(pts[k-1], p); return [r6(p[0]), r6(p[1]), Math.round(p[2]*10)/10, Math.round(d*1000)/1000]; });
+  if (pts.length > 1500) { const st = pts.length/1500; pts = Array.from({length:1500}, (_, k) => pts[Math.floor(k*st)]).concat([pts[pts.length-1]]); }
+  const nm = doc.getElementsByTagName('name')[0]?.textContent?.trim() || fname || 'Parcours';
+  let dplus = 0; const sm = smoothEle(pts); for (let k=1;k<sm.length;k++) if (sm[k][1] > sm[k-1][1]) dplus += sm[k][1] - sm[k-1][1];
+  return {name: nm.slice(0, 60), km: r1(d), dplus: Math.round(dplus), pts};
+}
+const r6 = x => Math.round(x*1e6)/1e6;
+function eleAt(pts, km){ // interpolation de l'altitude à une distance
+  let k = 1; while (k < pts.length-1 && pts[k][3] < km) k++;
+  const a = pts[k-1], b = pts[k], f = b[3] > a[3] ? (km - a[3])/(b[3] - a[3]) : 0; return [a[0]+(b[0]-a[0])*f, a[1]+(b[1]-a[1])*f, a[2]+(b[2]-a[2])*f];
+}
+function smoothEle(pts){ // ré-échantillonnage tous les 50 m, moyenne glissante sur 250 m
+  const tot = pts[pts.length-1][3], raw = [];
+  for (let km = 0; km <= tot; km += .05) raw.push([km, eleAt(pts, km)[2]]);
+  return raw.map((p, k) => { const w = raw.slice(Math.max(0,k-2), k+3); return [p[0], w.reduce((a,q)=>a+q[1],0)/w.length]; });
+}
+function gpxSession(route, o){
+  const p = S.profile, sm = smoothEle(route.pts), steps = [], segLen = .2;
+  const wu = o.warm ? [{d:300, v:4.8, i:1, z:1, label:'Échauffement avant le parcours'}] : [];
+  let cur = null;
+  for (let km = 0; km < route.km - .01; km += segLen){
+    const a = sm[Math.round(km/.05)] || sm[sm.length-1], b = sm[Math.min(sm.length-1, Math.round((km+segLen)/.05))];
+    const len = Math.min(segLen, route.km - km), g = len > 0 ? (b[1]-a[1])/(len*1000)*100 : 0;
+    const inc = Math.max(0, Math.min(p.imax, Math.round(g*o.scale)));
+    const v = o.slow ? Math.max(3.5, r1(o.v*(1 - inc*.03))) : o.v;
+    if (cur && cur.i === inc && cur.v === v) { cur.endKm = r1x(km + len); continue; }
+    cur = {startKm:r1x(km), endKm:r1x(km+len), v:Math.min(p.vmax, v), i:inc, z: inc >= 8 ? 3 : 2, work:true};
+    steps.push(cur);
+  }
+  // fusion des tronçons trop courts (< 300 m) avec le précédent
+  const merged = [];
+  steps.forEach(s => { const prev = merged[merged.length-1]; if (prev && (s.endKm - s.startKm < .3)) { prev.endKm = s.endKm; } else merged.push(s); });
+  merged.forEach((s, k) => { const m = Math.round((s.endKm - s.startKm)*1000);
+    s.label = s.i === 0 ? `Plat ou descente · ${m} m` : `${s.i >= 6 ? 'Montée' : 'Faux plat'} ${s.i} % · ${m} m`; s.d = Math.round((s.endKm - s.startKm)/s.v*3600); });
+  const all = [...wu.map(x => ({...x})), ...merged];
+  // l'échauffement est au chrono : décale les distances du parcours
+  return {date:today(), role:'gpx', title:`Parcours : ${route.name}`, desc:'', steps:all, total: all.reduce((a,s)=>a+s.d,0),
+    gpx:{name:route.name, km:route.km, dplus:route.dplus, pts:route.pts, offsetKm: 0, warm: !!o.warm}};
+}
+const r1x = x => Math.round(x*1000)/1000;
+function gpxConfig(k){
+  const r = S.routes[k]; if (!r) return;
+  $('#gpxcfg').innerHTML = `<div class="note"><b>${esc(r.name)}</b> · ${r.km} km · D+ ${r.dplus} m</div>
+    <div class="fields"><div><label for="gv">Vitesse (km/h)</label><input id="gv" type="number" step="0.1" value="${S.refs.walk}"></div>
+    <div><label for="gs">Intensité des pentes</label><select id="gs"><option value="1">100 % (réelles)</option><option value="0.75">75 %</option><option value="0.5">50 %</option><option value="1.5">150 %</option></select></div></div>
+    <div class="days" style="margin-top:10px"><label><input type="checkbox" id="gslow" checked>Ralentir dans les montées</label><label><input type="checkbox" id="gwarm" checked>5 min d'échauffement</label></div>
+    <svg class="chart" id="gprev" style="height:130px;margin-top:10px"></svg>
+    <div class="row" style="margin-top:12px"><button class="primary" id="ggo">Démarrer ce parcours</button></div>`;
+  const prev = () => { const s = gpxSession(r, opts()); $('#gprev').dataset.k = k; drawEle($('#gprev'), r, 0, s); };
+  const opts = () => ({v:+$('#gv').value || S.refs.walk, scale:+$('#gs').value || 1, slow:$('#gslow').checked, warm:$('#gwarm').checked});
+  ['gv','gs','gslow','gwarm'].forEach(id => $('#'+id).onchange = prev); prev();
+  $('#ggo').onclick = () => { const s = gpxSession(r, opts()); newLive(s, null); };
+  $('#gpxcfg').scrollIntoView({behavior:'smooth', block:'start'});
+}
+/* profil d'altitude + pentes appliquées + position */
+function drawEle(el, route, km, sess){
+  const W = el.clientWidth || 600, H = parseInt(getComputedStyle(el).height) || 150, pl = 36, pr = 8, pt = 8, pb = 20;
+  const pts = route.pts, tot = route.km || pts[pts.length-1][3], es = pts.map(p => p[2]);
+  const e0 = Math.min(...es), e1 = Math.max(...es), pad = Math.max(5, (e1-e0)*.1);
+  const X = d => pl + d/tot*(W-pl-pr), Y = e => pt + (1 - (e - e0 + pad)/(e1 - e0 + 2*pad))*(H-pt-pb);
+  const path = pts.map(p => `${X(p[3]).toFixed(1)},${Y(p[2]).toFixed(1)}`).join(' ');
+  const done = pts.filter(p => p[3] <= km).map(p => `${X(p[3]).toFixed(1)},${Y(p[2]).toFixed(1)}`);
+  const here = eleAt(pts, Math.min(km, tot));
+  const segs = (sess ? sess.steps.filter(s => s.endKm != null) : []).map(s => `<rect x="${X(s.startKm)}" width="${Math.max(1, X(s.endKm)-X(s.startKm))}" y="${H-pb}" height="5" fill="${s.i >= 8 ? 'var(--z4)' : s.i >= 4 ? 'var(--z3)' : s.i > 0 ? 'var(--z2)' : 'var(--z1)'}"/>`).join('');
+  el.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  el.innerHTML = `<text x="${pl-4}" y="${Y(e1)+4}" text-anchor="end">${Math.round(e1)}</text><text x="${pl-4}" y="${Y(e0)+4}" text-anchor="end">${Math.round(e0)}</text>
+    <polygon points="${X(0)},${H-pb} ${path} ${X(tot)},${H-pb}" fill="var(--teal)" opacity=".18"/>
+    ${done.length ? `<polygon points="${X(0)},${H-pb} ${done.join(' ')} ${X(km)},${Y(here[2])} ${X(km)},${H-pb}" fill="var(--accent)" opacity=".35"/>` : ''}
+    <polyline points="${path}" fill="none" stroke="var(--teal)" stroke-width="2"/>${segs}
+    ${km > 0 ? `<line x1="${X(km)}" x2="${X(km)}" y1="${pt}" y2="${H-pb}" stroke="var(--accent)" stroke-width="2"/><circle cx="${X(km)}" cy="${Y(here[2])}" r="5" fill="var(--accent)"/>` : ''}
+    <text x="${pl}" y="${H-4}">0 km</text><text x="${W-pr}" y="${H-4}" text-anchor="end">${r1(tot)} km</text>`;
+}
+const gpxKm = () => (step() && step().endKm == null && L.idx === 0) ? 0 : Math.max(0, Math.min(L.sess.gpx.km, gd()));
+let LMAP = null;
+function loadLeaflet(){
+  if (window.L_) return Promise.resolve(window.L_);
+  return new Promise((ok, ko) => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
+    const s = document.createElement('script'); s.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; s.onload = () => { window.L_ = window.L; ok(window.L); }; s.onerror = ko; document.head.appendChild(s);
+  });
+}
+async function gpxMap(){
+  const g = L.sess.gpx, box = $('#gmap'); if (!box) return;
+  const ll = g.pts.map(p => [p[0], p[1]]);
+  try {
+    const Lf = await loadLeaflet(); if (!$('#gmap')) return;
+    const m = Lf.map(box, {zoomControl:false, attributionControl:true});
+    Lf.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18, attribution:'© OpenStreetMap'}).addTo(m);
+    const line = Lf.polyline(ll, {color:'#4fc1c6', weight:5}).addTo(m);
+    const doneL = Lf.polyline([], {color:'#f7e463', weight:6}).addTo(m);
+    const me = Lf.circleMarker(ll[0], {radius:8, color:'#0b1433', weight:3, fillColor:'#f7e463', fillOpacity:1}).addTo(m);
+    Lf.circleMarker(ll[ll.length-1], {radius:6, color:'#e8452c', fillOpacity:1}).addTo(m);
+    m.fitBounds(line.getBounds(), {padding:[16,16]});
+    LMAP = {m, doneL, me};
+  } catch(e) { svgMap(box, g); }
+  gpxProgress();
+}
+function svgMap(box, g){ // carte simplifiée hors ligne
+  const W = box.clientWidth || 600, H = 240, la = g.pts.map(p=>p[0]), lo = g.pts.map(p=>p[1]);
+  const a0 = Math.min(...la), a1 = Math.max(...la), o0 = Math.min(...lo), o1 = Math.max(...lo), k = Math.cos((a0+a1)/2*Math.PI/180);
+  const sx = (W-30)/((o1-o0)*k || 1e-6), sy = (H-30)/((a1-a0) || 1e-6), s = Math.min(sx, sy);
+  const P = p => [15 + (p[1]-o0)*k*s, H - 15 - (p[0]-a0)*s];
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:100%"><polyline fill="none" stroke="#4fc1c6" stroke-width="4" points="${g.pts.map(p=>P(p).join(',')).join(' ')}"/><polyline id="smdone" fill="none" stroke="#f7e463" stroke-width="5"/><circle id="smme" r="7" fill="#f7e463" stroke="#0b1433" stroke-width="3"/></svg>`;
+  LMAP = {svg:true, P};
+}
+function gpxProgress(){
+  const g = L.sess.gpx; if (!g) return;
+  const km = gpxKm(), here = eleAt(g.pts, km), done = g.pts.filter(p => p[3] <= km).map(p => [p[0], p[1]]).concat([[here[0], here[1]]]);
+  if (LMAP && LMAP.m) { LMAP.me.setLatLng([here[0], here[1]]); LMAP.doneL.setLatLngs(done); }
+  else if (LMAP && LMAP.svg && $('#smme')) { const q = LMAP.P(here); $('#smme').setAttribute('cx', q[0]); $('#smme').setAttribute('cy', q[1]); $('#smdone').setAttribute('points', done.map(p => LMAP.P(p).join(',')).join(' ')); }
+  const el = $('#gele'); if (el) drawEle(el, g, km, L.sess);
+  const pos = $('#gpos'); if (pos) pos.textContent = `${r1(km)} / ${g.km} km · alt. ${Math.round(here[2])} m`;
 }
 
 /* ---------- journal ---------- */
