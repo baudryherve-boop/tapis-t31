@@ -361,7 +361,7 @@ function beep(f=880, ms=160, n=1){
 }
 function say(t){
   if (!S.settings.voice || !window.speechSynthesis) return;
-  try { const u = new SpeechSynthesisUtterance(t); u.lang = 'fr-FR'; u.rate = 1.02; const v = speechSynthesis.getVoices().find(v => /^fr/i.test(v.lang)); if (v) u.voice = v; speechSynthesis.speak(u); } catch(e) {}
+  try { const u = new SpeechSynthesisUtterance(t); u.lang = 'fr-FR'; u.rate = 1.02; u.onend = () => { VC.quietUntil = Date.now() + 700; }; const v = speechSynthesis.getVoices().find(v => /^fr/i.test(v.lang)); if (v) u.voice = v; speechSynthesis.speak(u); } catch(e) {}
 }
 const sayNum = x => String(x).replace('.', ' virgule ');
 
@@ -453,6 +453,7 @@ function adjust(dv, di){
   drawLive();
 }
 async function finish(){
+  if (VC.on) voiceStop();
   L.running = false; L.done = true; clearInterval(tick); keepAwake(false);
   if (BT.cp && S.settings.autoCtl) await ftms.stop();
   beep(880, 250, 3); say(`Séance terminée. Bravo ! ${r1(L.dist)} kilomètres et ${Math.round(L.kcal)} kilocalories.`);
@@ -553,10 +554,12 @@ RENDER.live = () => {
     <div class="card"><div class="spread"><h3>Fréquence cardiaque</h3><small id="hrstat"></small></div><svg class="chart" id="hrc" style="height:160px"></svg></div>
     <div class="adj"><button data-a="v-">− 0,5<br><small>km/h</small></button><button data-a="v+">+ 0,5<br><small>km/h</small></button><button data-a="i-">− 1<br><small>% pente</small></button><button data-a="i+">+ 1<br><small>% pente</small></button></div>
     <div class="ctrls"><button class="primary" id="lplay"></button><button id="lskip">Étape suivante</button><button class="danger" id="lstop">Terminer</button></div>
+    <div class="card voice"><div class="row" style="flex-wrap:nowrap"><button id="lmic" class="mic" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Commande vocale</span></button><button class="ghost" id="lvhelp" style="flex:none">Aide</button></div><small id="vheard" aria-live="polite"></small></div>
     <div class="card"><h3>Profil</h3>${profileBars(L.sess)}<ul class="next" id="lsteps"></ul></div>
   </div>`;
   $('#lplay').onclick = () => L.running ? pause() : play();
   $('#lskip').onclick = () => nextStep(true);
+  $('#lmic').onclick = () => VC.on ? voiceStop() : voiceStart(); $('#lvhelp').onclick = voiceHelp; renderMic();
   $('#lstop').onclick = () => { if (L.elapsed < 60) { L.on = false; clearLive(); clearInterval(tick); location.hash = 'today'; return; } finish(); };
   if (!G){ $('#lm30').onclick = () => shiftStep(-30); $('#lp30').onclick = () => shiftStep(30); }
   $('#v-live').querySelector('.adj').onclick = e => { const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a; adjust(a==='v+'?.5:a==='v-'?-.5:0, a==='i+'?1:a==='i-'?-1:0); };
@@ -753,6 +756,102 @@ function gpxProgress(){
   else if (LMAP && LMAP.svg && $('#smme')) { const q = LMAP.P(here); $('#smme').setAttribute('cx', q[0]); $('#smme').setAttribute('cy', q[1]); $('#smdone').setAttribute('points', done.map(p => LMAP.P(p).join(',')).join(' ')); }
   const el = $('#gele'); if (el) drawEle(el, g, km, L.sess);
   const pos = $('#gpos'); if (pos) pos.textContent = `${r1(km)} / ${g.km} km · alt. ${Math.round(here[2])} m`;
+}
+
+/* ---------- commande vocale ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const VC = {on:false, rec:null, quietUntil:0};
+const NUMW = {'zéro':0,'zero':0,'un':1,'une':1,'deux':2,'trois':3,'quatre':4,'cinq':5,'six':6,'sept':7,'huit':8,'neuf':9,'dix':10,'onze':11,'douze':12,'treize':13,'quatorze':14,'quinze':15,'seize':16,'dix-sept':17,'dix sept':17,'dix-huit':18,'dix huit':18};
+function voiceNum(t){
+  t = t.replace(/\b(dix[- ]sept|dix[- ]huit|zéro|zero|une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize)\b/g, w => NUMW[w]);
+  t = t.replace(/(\d+)\s*(?:,|\.|virgule|point)\s*(\d)/, '$1.$2');
+  const m = t.match(/(\d+(?:\.\d+)?)(\s*et\s*demie?)?/); if (!m) return null;
+  return parseFloat(m[1]) + (m[2] ? .5 : 0);
+}
+function voiceCmd(raw){
+  const t = raw.toLowerCase().replace(/[’']/g, ' ').replace(/\s+/g, ' ').trim(), n = voiceNum(t);
+  const has = re => re.test(t);
+  if (has(/termin|fin de (la )?séance|arrête la séance/)) return {a:'finish'};
+  if (has(/\bpause\b|attends?\b/)) return {a:'pause'};
+  if (has(/repren|reprise|démarr|demarr|c est parti|\bgo\b|lance/)) return {a:'play'};
+  if (has(/suivant|étape d après|passe l étape/)) return {a:'next'};
+  if (has(/cardio|fréquence|pouls|battement/)) return {a:'hr'};
+  if (has(/combien|temps|reste/)) return {a:'time'};
+  if (has(/pente|inclin|côte/)) {
+    if (n != null && !has(/plus de|moins de|augmente|baisse|diminue|réduis/)) return {a:'i', v:n};
+    if (has(/plus|augmente|monte|davantage/)) return {a:'di', v:n || 1};
+    if (has(/moins|baisse|diminue|réduis|descend/)) return {a:'di', v:-(n || 1)};
+  }
+  if (has(/plus vite|accél|accel|augmente/)) return {a:'dv', v:n || .5};
+  if (has(/moins vite|ralenti|doucement|diminue|réduis/)) return {a:'dv', v:-(n || .5)};
+  if (has(/\bmonte\b|plus haut/)) return {a:'di', v:n || 1};
+  if (has(/descend|plus bas|à plat|a plat/)) return has(/plat/) ? {a:'i', v:0} : {a:'di', v:-(n || 1)};
+  if (n != null && has(/vitesse|kilom|km|à l heure|allure/)) return {a:'v', v:n};
+  if (n != null && /^\d+(\.\d+)?( et demie?)?$/.test(t.replace(/\b(dix[- ]sept|dix[- ]huit|zéro|une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize)\b/g, '0').trim())) return {a:'v', v:n};
+  return null;
+}
+function setSpeed(v){
+  v = Math.min(S.profile.vmax, Math.max(1, r1(v)));
+  if (L.on && step()) { L.manualV = v; }
+  if (BT.cp && S.settings.autoCtl) ftms.speed(v);
+  drawLive(); return v;
+}
+function setIncline(i){
+  i = Math.min(S.profile.imax, Math.max(0, Math.round(i)));
+  if (L.on && step()) { L.manualI = i; }
+  if (BT.cp && S.settings.autoCtl) ftms.incline(i);
+  drawLive(); return i;
+}
+const curTgtV = () => (L.on && step()) ? tgtV() : (BT.data.speed || S.refs.walk);
+const curTgtI = () => (L.on && step()) ? tgtI() : (BT.data.incline || 0);
+function runVoice(c){
+  const auto = BT.cp && S.settings.autoCtl, manu = auto ? '' : ' Réglez le tapis.';
+  switch (c.a){
+    case 'v': return say(`Vitesse ${sayNum(setSpeed(c.v))}.${manu}`);
+    case 'dv': return say(`Vitesse ${sayNum(setSpeed(curTgtV() + c.v))}.${manu}`);
+    case 'i': return say(`Pente ${setIncline(c.v)} pour cent.${manu}`);
+    case 'di': return say(`Pente ${setIncline(curTgtI() + c.v)} pour cent.${manu}`);
+    case 'pause': return L.on && L.running ? pause() : (auto && ftms.pause());
+    case 'play': return L.on && !L.running ? play() : (auto && ftms.start());
+    case 'next': return L.on && L.running && nextStep(true);
+    case 'finish': return L.on && (L.elapsed >= 60 ? finish() : say('Séance trop courte pour être enregistrée.'));
+    case 'hr': { const h = curHr(); return say(h ? `Cardio ${h}, ${ZN[zoneOf(h)].split(' ')[0].replace('Z','zone ')}.` : 'Pas de cardio reçu.'); }
+    case 'time': return L.on && say(`Encore ${fmin(stepRem()).replace(':', ' minutes ')} sur cette étape, ${Math.round(totalRem()/60)} minutes au total.`);
+  }
+}
+function onHeard(alts){
+  if ((window.speechSynthesis && speechSynthesis.speaking) || Date.now() < VC.quietUntil) return;
+  for (const a of alts){ const c = voiceCmd(a); if (c){ showHeard(`« ${a} »`, true); beep(1320, 70); runVoice(c); return; } }
+  showHeard(`« ${alts[0]} » : pas compris`, false);
+}
+function showHeard(t, ok){ const el = $('#vheard'); if (el) { el.textContent = t; el.style.color = ok ? 'var(--teal)' : 'var(--mute)'; } }
+function voiceStart(){
+  if (!SR) return modal(`<h2 style="margin-top:0">Commande vocale indisponible</h2><p>Ce navigateur ne propose pas la reconnaissance vocale. Utilisez Chrome sur Android, avec une connexion internet.</p><button data-close class="primary">Compris</button>`);
+  const r = new SR(); r.lang = 'fr-FR'; r.continuous = true; r.interimResults = false; r.maxAlternatives = 3;
+  r.onresult = e => { for (let k = e.resultIndex; k < e.results.length; k++) if (e.results[k].isFinal) onHeard([...e.results[k]].map(x => x.transcript.trim())); };
+  r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { VC.on = false; renderMic(); toast('Micro refusé : autorisez-le dans les réglages du site'); } };
+  r.onend = () => { if (VC.on) setTimeout(() => { try { r.start(); } catch(_) {} }, 250); else renderMic(); };
+  VC.rec = r; VC.on = true;
+  try { r.start(); } catch(e) {}
+  renderMic(); showHeard('J\'écoute… dites par exemple « vitesse 8 » ou « pente 5 ».', true);
+}
+function voiceStop(){ VC.on = false; try { VC.rec && VC.rec.stop(); } catch(e) {} renderMic(); showHeard('', true); }
+function renderMic(){ const b = $('#lmic'); if (!b) return; b.classList.toggle('on', VC.on); b.setAttribute('aria-pressed', VC.on); b.querySelector('span').textContent = VC.on ? 'Micro actif' : 'Commande vocale'; }
+function voiceHelp(){
+  modal(`<div class="spread"><h2 style="margin:0">Commandes vocales</h2><button class="ghost" data-close>Fermer</button></div>
+  <p class="mute">Touchez le micro une fois : l'appli écoute en continu jusqu'à ce que vous le touchiez à nouveau. Parlez distinctement, assez près du téléphone.</p>
+  <table><tbody>
+  <tr><td><b>« vitesse 8 »</b>, « 8 et demi », « 9 virgule 5 »</td><td>règle la vitesse</td></tr>
+  <tr><td><b>« plus vite »</b>, « accélère de 1 »</td><td>+0,5 km/h (ou la valeur dite)</td></tr>
+  <tr><td><b>« moins vite »</b>, « ralentis »</td><td>−0,5 km/h</td></tr>
+  <tr><td><b>« pente 6 »</b>, « inclinaison 10 »</td><td>règle la pente</td></tr>
+  <tr><td><b>« plus de pente »</b>, « monte »</td><td>+1 %</td></tr>
+  <tr><td><b>« moins de pente »</b>, « descends », « à plat »</td><td>−1 % ou 0 %</td></tr>
+  <tr><td><b>« pause »</b>, « reprends »</td><td>pause / reprise</td></tr>
+  <tr><td><b>« étape suivante »</b></td><td>passe à l'étape suivante</td></tr>
+  <tr><td><b>« cardio »</b>, « combien de temps »</td><td>annonce la FC ou le temps restant</td></tr>
+  <tr><td><b>« terminer la séance »</b></td><td>termine et enregistre</td></tr>
+  </tbody></table>`);
 }
 
 /* ---------- journal ---------- */

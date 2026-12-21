@@ -121,3 +121,9 @@ svg.chart .grid line{stroke:var(--line)}
 .sl-man{fill:var(--accent)}
 #sdeck{transition:transform .8s}
 .leaflet-container{background:#0d1840}
+/* micro */
+.voice{display:grid;gap:6px}
+.mic{flex:1;display:flex;align-items:center;justify-content:center;gap:10px;min-height:56px}
+.mic svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.mic.on{background:var(--z5);border-color:var(--z5);color:#fff;animation:pulse 1.6s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 8px rgba(232,69,44,.25)}}
