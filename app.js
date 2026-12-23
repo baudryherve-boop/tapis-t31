@@ -73,20 +73,42 @@ function phaseOf(w){
 }
 const isDeload = w => w % 4 === 0 && w < nWeeks();
 const isTestWeek = w => w === 1 || w % 4 === 0 || w === nWeeks();
-function planDays(){ // [{date, w, role, idx}]
-  const p = S.profile, N = nWeeks(), start = parse(p.start), days = orderDays(p.days), roles = ROLES[days.length] || ROLES[5];
-  const out = [];
-  for (let w=1; w<=N; w++){
-    const wk0 = addDays(start, (w-1)*7);
-    days.forEach((dow, i) => {
-      const off = ((dow+6)%7) - ((wk0.getDay()+6)%7);
-      const d = addDays(wk0, off < 0 ? off+7 : off);
-      let role = roles[i];
-      if (isTestWeek(w) && i === Math.min(1, days.length-1)) role = 'test';
-      out.push({date: ymd(d), w, role, idx:i});
-    });
+/* séquence théorique du plan (semaine par semaine) */
+function planSeq(){
+  const p = S.profile, N = nWeeks(), days = orderDays(p.days), roles = ROLES[days.length] || ROLES[5], out = [];
+  for (let w=1; w<=N; w++) days.forEach((dow, i) => {
+    let role = roles[i]; if (isTestWeek(w) && i === Math.min(1, days.length-1)) role = 'test';
+    out.push({w, role, idx:i});
+  });
+  return out;
+}
+const RESCH = {auto:'recalage automatique', shift:'tout est décalé', skip:'séance sautée', ask:'je décide à chaque fois'};
+const KEYROLE = r => r === 'fractionne' || r === 'longue' || r === 'test';
+/* placement sur le calendrier avec recalage des séances manquées.
+   st : ok | missed (manquée, perdue) | moved (manquée, reportée) | skipped (retirée par vous) */
+function planDays(){
+  const p = S.profile, seq = planSeq(), t = today(), mode = S.settings.reschedule || 'auto', ov = S.slotOverride || {};
+  const out = [], movedOnce = {}; let k = 0, run = 0, d = parse(p.start), guard = 0, dropW = null;
+  while (k < seq.length && guard++ < 3000){
+    const ds = ymd(d), dow = d.getDay(); d = addDays(d, 1);
+    if (!p.days.includes(dow)) continue;
+    let it = seq[k];
+    // séance de moindre importance retirée pour garder la date de fin après un report
+    if (dropW != null && it.w !== dropW) dropW = null;
+    if (dropW != null && !KEYROLE(it.role)) { dropW = null; k++; d = addDays(d, -1); continue; }
+    if (ov[ds] === 'skip') { out.push({date:ds, ...it, st:'skipped'}); k++; continue; }
+    if (ov[ds] === 'postpone') { out.push({date:ds, ...it, st:'moved'}); continue; }
+    const done = doneOn(ds).length > 0;
+    if (ds >= t || done) { out.push({date:ds, ...it, st:'ok'}); k++; run = 0; continue; }
+    run++; // séance passée non faite
+    let postpone = false;
+    if (mode === 'shift') postpone = true;
+    else if (mode === 'ask') postpone = (S.missDecisions || {})[ds] === 'postpone';
+    else if (mode === 'auto') { if (run >= 3) postpone = true; else if (KEYROLE(it.role) && !movedOnce[k]) { postpone = true; movedOnce[k] = 1; dropW = it.w; } }
+    if (postpone) out.push({date:ds, ...it, st:'moved'});
+    else { out.push({date:ds, ...it, st:'missed'}); k++; }
   }
-  return out.sort((a,b) => a.date < b.date ? -1 : 1);
+  return out;
 }
 function weekOfDate(ds){ const k = Math.floor((parse(ds) - parse(S.profile.start)) / 864e5 / 7) + 1; return k; }
 
@@ -169,19 +191,25 @@ function closeModal(){ $('#modal').hidden = true; }
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' || e.target.dataset.close != null) closeModal(); });
 
 /* ---------- vue Aujourd'hui ---------- */
+function askMissed(){
+  if ((S.settings.reschedule||'auto') !== 'ask') return [];
+  const t = today(), lim = ymd(addDays(parse(t), -14)), dec = S.missDecisions || {};
+  return planDays().filter(d => d.st === 'missed' && d.date >= lim && !dec[d.date]);
+}
+function delSession(id){ S.sessions = S.sessions.filter(s => s.id !== id); save(); toast('Séance supprimée'); }
 function nextPlanned(){
   const t = today(), pl = planDays();
-  return pl.find(d => d.date >= t && !(d.date === t && doneOn(t).length)) || null;
+  return pl.find(d => d.st === 'ok' && d.date >= t && !(d.date === t && doneOn(t).length)) || null;
 }
 function weekStats(){
   const t = parse(today()), mon = addDays(t, -((t.getDay()+6)%7)), from = ymd(mon), to = ymd(addDays(mon,6));
   const ss = S.sessions.filter(s => s.date >= from && s.date <= to);
-  const planned = planDays().filter(d => d.date >= from && d.date <= to).length;
+  const planned = planDays().filter(d => d.date >= from && d.date <= to && d.st !== 'skipped' && d.st !== 'moved').length;
   return {n:ss.length, planned, kcal:ss.reduce((a,s)=>a+(s.kcal||0),0), min:Math.round(ss.reduce((a,s)=>a+(s.dur||0),0)/60), km:r1(ss.reduce((a,s)=>a+(s.dist||0),0))};
 }
 const RENDER = {};
 RENDER.today = () => {
-  const p = S.profile, t = today(), np = nextPlanned(), w = weekOfDate(t), N = nWeeks();
+  const p = S.profile, t = today(), np = nextPlanned(), w = np ? np.w : weekOfDate(t), N = nWeeks();
   const cw = curWeight(), lost = r1(p.weight - cw), toGo = r1(cw - p.target), ws = weekStats();
   let head;
   if (w < 1) head = `<div class="kicker">Le plan démarre ${fdate(p.start)}</div>`;
@@ -196,6 +224,7 @@ RENDER.today = () => {
   }
   const live = loadLive();
   $('#v-today').innerHTML = `
+    ${askMissed().length ? `<div class="note warn"><b>${askMissed().length} séance${askMissed().length>1?'s':''} manquée${askMissed().length>1?'s':''}</b> : ${askMissed().map(d => esc(fdate(d.date)) + ' (' + esc(RINFO[d.role].t) + ')').join(', ')}.<div class="row" style="margin-top:8px"><button id="mpost">Les reporter</button><button class="ghost" id="mskip">Les laisser</button></div></div>` : ''}
     ${live ? `<div class="note warn spread"><span>Une séance a été interrompue (${fmin(live.elapsed)} effectuées).</span><button id="resume">Reprendre</button></div>` : ''}
     <div class="hero">${head}${sessHtml}</div>
     <div class="grid">
@@ -210,6 +239,8 @@ RENDER.today = () => {
     ${coachTip()}`;
   if (np){ $('#go').onclick = () => startFromPlan(np); $('#det').onclick = () => showSteps(genSession(np)); }
   if (live) $('#resume').onclick = () => resumeLive(live);
+  if (askMissed().length){ const dec = v => { S.missDecisions = S.missDecisions || {}; askMissed().forEach(d => S.missDecisions[d.date] = v); save(); RENDER.today(); toast(v === 'postpone' ? 'Plan recalé' : 'C\'est noté'); };
+    $('#mpost').onclick = () => dec('postpone'); $('#mskip').onclick = () => dec('skip'); }
   $('#wsave').onclick = () => { const v = parseFloat($('#wkg').value); if (!(v > 30 && v < 300)) return toast('Poids invalide');
     S.weights = S.weights.filter(x => x.date !== t); S.weights.push({date:t, kg:v}); save(); toast('Poids enregistré'); RENDER.today(); };
 };
@@ -231,28 +262,32 @@ function showSteps(s){
 
 /* ---------- vue Plan ---------- */
 RENDER.plan = () => {
-  const pl = planDays(), N = nWeeks(), t = today(), cw = weekOfDate(t);
+  const pl = planDays(), N = nWeeks(), t = today(), np = nextPlanned(), cw = np ? np.w : weekOfDate(t), last = pl[pl.length-1];
   const byW = {}; pl.forEach(d => (byW[d.w] = byW[d.w] || []).push(d));
   const phases = [1,2,3,4].map(n => ({n, w: Array.from({length:N},(_,i)=>i+1).filter(w=>phaseOf(w).n===n).length, ...phaseOf([1,5,Math.round(N*.5)+1,Math.round(N*.85)+1][n-1])}));
   $('#v-plan').innerHTML = `
     <h1>Plan de ${N} semaines</h1>
-    <p class="mute">Du ${esc(fdate(S.profile.start))} au ${esc(fdate(ymd(addDays(parse(S.profile.start), N*7-1))))} · ${S.profile.days.length} séances par semaine · s'ajuste après chaque séance.</p>
+    <p class="mute">Du ${esc(fdate(S.profile.start))} au ${esc(fdate(last ? last.date : S.profile.start))} · ${S.profile.days.length} séances par semaine · s'ajuste après chaque séance.</p>
     <div class="phasebar">${phases.map(p => `<i style="flex:${p.w};background:${p.c}"></i>`).join('')}</div>
     <div class="legend">${phases.map(p => `<span><i style="background:${p.c}"></i>${p.t} (${p.w} sem.)</span>`).join('')}</div>
-    <div class="note">Une semaine sur quatre est allégée pour assimiler le travail. Un test de forme a lieu en semaine 1, puis toutes les 4 semaines.</div>
+    <div class="note">Une semaine sur quatre est allégée pour assimiler le travail. Un test de forme a lieu en semaine 1, puis toutes les 4 semaines. Séances manquées : ${esc(RESCH[S.settings.reschedule||'auto'])} (modifiable dans Réglages).</div>
     <div class="row" style="margin:12px 0"><button id="ics">Ajouter les séances à mon agenda (.ics)</button></div>
     ${Object.keys(byW).map(w => { w = +w; const ph = phaseOf(w), ds = byW[w];
-      const done = ds.filter(d => doneOn(d.date).length).length;
-      return `<details class="week" ${w===cw || (cw<1 && w===1) ? 'open' : ''}><summary><span><b>Semaine ${w}</b> · <span class="mute">${ph.t}${isDeload(w)?' · allégée':''}</span></span><span class="tag ${done===ds.length?'done':''}">${done}/${ds.length}</span></summary>
+      const done = ds.filter(d => doneOn(d.date).length).length, cnt = ds.filter(d => d.st === 'ok' || d.st === 'missed').length;
+      return `<details class="week" ${w===cw || (cw<1 && w===1) ? 'open' : ''}><summary><span><b>Semaine ${w}</b> · <span class="mute">${ph.t}${isDeload(w)?' · allégée':''}</span></span><span class="tag ${done>=cnt?'done':''}">${done}/${cnt}</span></summary>
       ${ds.map(d => { const s = genSession(d), dn = doneOn(d.date).length, past = d.date < t;
         return `<div class="day ${d.date===t?'cur':''}"><div><b>${DAYS[parse(d.date).getDay()]}</b><br><small>${parse(d.date).getDate()} ${MONTHS[parse(d.date).getMonth()]}</small></div>
-          <div><b>${esc(s.title)}</b><br><small>${Math.round(s.total/60)} min · ≈ ${s.estKcal} kcal</small></div>
-          <div>${dn ? '<span class="tag done">Fait</span>' : past ? '<span class="tag miss">Manqué</span>' : `<button data-date="${d.date}" class="ghost" aria-label="Détail">Voir</button>`}</div></div>`; }).join('')}
+          <div style="${d.st==='skipped'||d.st==='moved'?'opacity:.5;text-decoration:line-through':''}"><b>${esc(s.title)}</b><br><small>${Math.round(s.total/60)} min · ≈ ${s.estKcal} kcal</small></div>
+          <div>${dn ? '<span class="tag done">Fait</span>' : d.st === 'moved' ? '<span class="tag">Reporté</span>' : d.st === 'skipped' ? `<button data-date="${d.date}" class="ghost tag" style="min-height:36px">Retirée</button>` : past ? '<span class="tag miss">Manqué</span>' : `<button data-date="${d.date}" class="ghost" aria-label="Détail">Voir</button>`}</div></div>`; }).join('')}
       </details>`; }).join('')}`;
   $('#v-plan').querySelectorAll('button[data-date]').forEach(b => b.onclick = () => {
     const pd = pl.find(d => d.date === b.dataset.date), s = genSession(pd);
-    showSteps(s); $('#sheet').insertAdjacentHTML('beforeend', `<div class="row" style="margin-top:14px"><button class="primary" id="go2">Démarrer cette séance</button></div>`);
-    $('#go2').onclick = () => { closeModal(); startFromPlan(pd); };
+    const ov = S.slotOverride = S.slotOverride || {};
+    showSteps(s); $('#sheet').insertAdjacentHTML('beforeend', ov[pd.date] ? `<div class="row" style="margin-top:14px"><button class="primary" id="rest">Rétablir cette séance</button></div>` :
+      `<div class="row" style="margin-top:14px"><button class="primary" id="go2">Démarrer cette séance</button><button id="mv2">Reporter</button><button class="danger" id="sk2">Retirer</button></div><small>Reporter : la séance passe au jour d'entraînement suivant et le plan glisse d'un cran. Retirer : la séance est supprimée du plan.</small>`);
+    const set = v => { if (v) ov[pd.date] = v; else delete ov[pd.date]; save(); closeModal(); RENDER.plan(); toast(v === 'skip' ? 'Séance retirée' : v ? 'Séance reportée' : 'Séance rétablie'); };
+    if (ov[pd.date]) $('#rest').onclick = () => set(null);
+    else { $('#go2').onclick = () => { closeModal(); startFromPlan(pd); }; $('#mv2').onclick = () => set('postpone'); $('#sk2').onclick = () => set('skip'); }
   });
   $('#ics').onclick = exportIcs;
 };
@@ -260,7 +295,7 @@ function exportIcs(){
   const [hh, mm] = S.profile.hour.split(':').map(Number), t = today();
   const st = d => d.replace(/-/g,'');
   const pad = n => String(n).padStart(2,'0');
-  const ev = planDays().filter(d => d.date >= t).map(d => { const s = genSession(d), end = hh*60+mm+Math.round(s.total/60);
+  const ev = planDays().filter(d => d.date >= t && d.st === 'ok').map(d => { const s = genSession(d), end = hh*60+mm+Math.round(s.total/60);
     return ['BEGIN:VEVENT', `UID:${d.date}-${d.role}@coach-t31`, `DTSTAMP:${st(t)}T000000`, `DTSTART:${st(d.date)}T${pad(hh)}${pad(mm)}00`,
       `DTEND:${st(d.date)}T${pad(Math.floor(end/60)%24)}${pad(end%60)}00`, `SUMMARY:Tapis : ${s.title} (${Math.round(s.total/60)} min)`,
       `DESCRIPTION:${s.desc.replace(/[,;]/g, m => '\\'+m)}`, 'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:Séance de tapis','TRIGGER:-PT30M','END:VALARM','END:VEVENT'].join('\r\n'); });
@@ -524,13 +559,14 @@ RENDER.live = () => {
     return;
   }
   const G = L.sess.gpx;
-  $('#v-live').innerHTML = `<div class="live">
+  $('#v-live').innerHTML = `<div class="live fit ${G ? 'has-gpx' : ''}" id="lfit">
     <div class="now" id="lnow">
-      <div class="spread"><span class="kicker" id="lstepn"></span><small id="lnext"></small></div>
-      <h2 id="llabel" style="margin:4px 0 0;text-align:center"></h2>
+      <div class="spread nowtop"><span class="kicker" id="lstepn"></span><button class="ghost tiny" id="lsteplist">Étapes</button></div>
+      <h2 id="llabel"></h2>
+      <small id="lnext" class="mute" style="text-align:center;display:block"></small>
       <div class="ringwrap">
         ${G ? '<span></span>' : '<button class="ringbtn" id="lm30" aria-label="Retirer 30 secondes">−30</button>'}
-        <svg viewBox="0 0 220 220" class="ring" aria-hidden="true">
+        <div class="ringbox"><svg viewBox="0 0 220 220" class="ring" aria-hidden="true">
           <circle cx="110" cy="110" r="78" class="ring-in"/>
           <circle cx="110" cy="110" r="98" class="ring-bg"/>
           <circle cx="110" cy="110" r="98" class="ring-fg" id="rfg" transform="rotate(-90 110 110)"/>
@@ -538,35 +574,47 @@ RENDER.live = () => {
           <text x="110" y="76" text-anchor="middle" class="ring-sm" id="rstep"></text>
           <text x="110" y="128" text-anchor="middle" class="ring-big" id="rrem"></text>
           <text x="110" y="162" text-anchor="middle" class="ring-sm" id="rtot"></text>
-        </svg>
+        </svg></div>
         ${G ? '<span></span>' : '<button class="ringbtn" id="lp30" aria-label="Ajouter 30 secondes">+30</button>'}
       </div>
+      <small id="vheard" aria-live="polite"></small>
     </div>
-    ${G ? `<div class="card" style="padding:0;overflow:hidden"><div id="gmap" style="height:240px"></div></div>
-      <div class="card"><div class="spread"><h3>Dénivelé</h3><small id="gpos"></small></div><svg class="chart" id="gele" style="height:150px"></svg></div>` : ''}
-    <div class="metrics">
-      <div class="m"><small>Vitesse</small><div><span class="big" id="mv"></span><span class="unit">km/h</span></div><div class="tgt" id="mvt"></div></div>
-      <div class="m"><small>Pente</small><div class="spread" style="flex-wrap:nowrap"><div><span class="big" id="mi"></span><span class="unit">%</span></div>
-        <svg viewBox="0 0 120 70" class="slope" aria-hidden="true"><line x1="6" y1="62" x2="114" y2="62" class="sl-ground"/><g id="sdeck"><rect x="10" y="52" width="100" height="10" rx="5" class="sl-deck"/><circle cx="96" cy="46" r="5" class="sl-man"/><line x1="96" y1="51" x2="96" y2="52" class="sl-ground"/></g></svg></div><div class="tgt" id="mit"></div></div>
-      <div class="m hr"><small>Cardio</small><div><span class="big" id="mh"></span><span class="unit">bpm</span></div><div class="tgt" id="mht"></div><div class="zonestrip"><i class="z1"></i><i class="z2"></i><i class="z3"></i><i class="z4"></i><i class="z5"></i><b id="mhz"></b></div></div>
-      <div class="m"><small>Distance · kcal</small><div><span class="big" id="md" style="font-size:clamp(34px,9vw,56px)"></span><span class="unit">km</span></div><div class="tgt" id="mk"></div></div>
+    <div class="side">
+      ${G ? `<div class="gpxrow"><div class="card gcard" style="padding:0;overflow:hidden"><div id="gmap"></div></div>
+        <div class="card gcard"><small id="gpos"></small><svg class="chart" id="gele"></svg></div></div>` : ''}
+      <div class="metrics4">
+        <div class="m"><small data-u="km/h">Vitesse</small><div><span class="big" id="mv"></span><span class="unit">km/h</span></div><div class="tgt" id="mvt"></div></div>
+        <div class="m"><small data-u="%">Pente</small><div class="pente"><div><span class="big" id="mi"></span><span class="unit">%</span></div>
+          <svg viewBox="0 0 120 70" class="slope" aria-hidden="true"><line x1="6" y1="62" x2="114" y2="62" class="sl-ground"/><g id="sdeck"><rect x="10" y="52" width="100" height="10" rx="5" class="sl-deck"/><circle cx="96" cy="46" r="5" class="sl-man"/></g></svg></div><div class="tgt" id="mit"></div></div>
+        <div class="m hr"><small data-u="bpm">Cardio</small><div><span class="big" id="mh"></span><span class="unit">bpm</span></div><div class="tgt" id="mht"></div><div class="zonestrip"><i class="z1"></i><i class="z2"></i><i class="z3"></i><i class="z4"></i><i class="z5"></i><b id="mhz"></b></div></div>
+        <div class="m"><small data-u="km">Distance</small><div><span class="big" id="md"></span><span class="unit">km</span></div><div class="tgt" id="mk"></div></div>
+      </div>
+      <div class="card hrcard"><div class="spread"><small><b>Fréquence cardiaque</b></small><small id="hrstat"></small></div><svg class="chart" id="hrc"></svg></div>
     </div>
-    <div class="card"><div class="spread"><h3>Fréquence cardiaque</h3><small id="hrstat"></small></div><svg class="chart" id="hrc" style="height:160px"></svg></div>
-    <div class="adj"><button data-a="v-">− 0,5<br><small>km/h</small></button><button data-a="v+">+ 0,5<br><small>km/h</small></button><button data-a="i-">− 1<br><small>% pente</small></button><button data-a="i+">+ 1<br><small>% pente</small></button></div>
-    <div class="ctrls"><button class="primary" id="lplay"></button><button id="lskip">Étape suivante</button><button class="danger" id="lstop">Terminer</button></div>
-    <div class="card voice"><div class="row" style="flex-wrap:nowrap"><button id="lmic" class="mic" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Commande vocale</span></button><button class="ghost" id="lvhelp" style="flex:none">Aide</button></div><small id="vheard" aria-live="polite"></small></div>
-    <div class="card"><h3>Profil</h3>${profileBars(L.sess)}<ul class="next" id="lsteps"></ul></div>
+    <div class="lbar">
+      <div class="adj"><button data-a="v-">− 0,5<small>km/h</small></button><button data-a="v+">+ 0,5<small>km/h</small></button><button data-a="i-">− 1<small>% pente</small></button><button data-a="i+">+ 1<small>% pente</small></button></div>
+      <div class="ctrls"><button class="primary" id="lplay"></button><button id="lskip">Suivante</button><button class="danger" id="lstop">Terminer</button><button id="lmic" class="mic" aria-pressed="false" aria-label="Commande vocale"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="sr">Micro</span></button></div>
+    </div>
   </div>`;
   $('#lplay').onclick = () => L.running ? pause() : play();
   $('#lskip').onclick = () => nextStep(true);
-  $('#lmic').onclick = () => VC.on ? voiceStop() : voiceStart(); $('#lvhelp').onclick = voiceHelp; renderMic();
+  $('#lmic').onclick = () => VC.on ? voiceStop() : voiceStart(); renderMic();
+  $('#lsteplist').onclick = () => { showSteps(L.sess); $('#sheet').insertAdjacentHTML('beforeend', '<div class="row" style="margin-top:12px"><button id="vh2">Commandes vocales</button></div>'); $('#vh2').onclick = voiceHelp; };
   $('#lstop').onclick = () => { if (L.elapsed < 60) { L.on = false; clearLive(); clearInterval(tick); location.hash = 'today'; return; } finish(); };
   if (!G){ $('#lm30').onclick = () => shiftStep(-30); $('#lp30').onclick = () => shiftStep(30); }
   $('#v-live').querySelector('.adj').onclick = e => { const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a; adjust(a==='v+'?.5:a==='v-'?-.5:0, a==='i+'?1:a==='i-'?-1:0); };
+  fitLive();
   if (G) { gpxMap(); }
   const hc = $('#hrc'); new ResizeObserver(() => drawHrChart()).observe(hc);
   drawLive(true);
 };
+function fitLive(){
+  const el = $('#lfit'); if (!el) return;
+  window.scrollTo(0, 0);
+  const top = el.getBoundingClientRect().top, pb = parseFloat(getComputedStyle(document.body).paddingBottom) + parseFloat(getComputedStyle($('main')).paddingBottom);
+  el.style.height = Math.max(380, window.innerHeight - top - pb) + 'px';
+}
+addEventListener('resize', () => { fitLive(); });
 function shiftStep(sec){
   const s = step(); if (!s) return;
   const nd = Math.max(L.stepT + 5, s.d + sec); L.sess.total += nd - s.d; s.d = nd; drawLive();
@@ -593,7 +641,7 @@ function drawLive(full){
   const n = L.sess.steps[L.idx+1], hr = curHr(), z = hr ? zoneOf(hr) : 0, zr = zones()[s.z];
   $('#lstepn').textContent = ZN[s.z];
   $('#llabel').textContent = s.label;
-  $('#lnext').textContent = n ? `ensuite ${n.v} km/h · ${n.i} %` : 'dernière étape';
+  $('#lnext').textContent = n ? `ensuite : ${n.v} km/h · ${n.i} %` : 'dernière étape';
   const C = 2*Math.PI*98, rem = 1 - stepFrac(), ang = (-90 + 360*rem) * Math.PI/180;
   const fg = $('#rfg'); fg.style.strokeDasharray = `${C*rem} ${C}`; fg.style.stroke = ZC[s.z];
   const dot = $('#rdot'); dot.setAttribute('cx', 110 + 98*Math.cos(ang)); dot.setAttribute('cy', 110 + 98*Math.sin(ang)); dot.style.fill = ZC[s.z];
@@ -611,7 +659,7 @@ function drawLive(full){
   $('#lplay').textContent = L.running ? 'Pause' : (L.elapsed ? 'Reprendre' : 'Démarrer');
   if (full || L.elapsed % 2 === 0) drawHrChart();
   if (L.sess.gpx) gpxProgress();
-  if (full){
+  if (full && $('#lsteps')){
     let t = 0;
     $('#lsteps').innerHTML = L.sess.steps.map((x, k) => { const r = `<li style="${k<L.idx?'opacity:.45':''}${k===L.idx?';color:var(--accent);font-weight:700':''}"><span>${x.endKm != null ? r1(x.startKm)+' km' : fmin(t)} · ${esc(x.label)}</span><span>${x.v} km/h · ${x.i} %</span></li>`; t += x.d; return r; }).join('');
   }
@@ -619,7 +667,7 @@ function drawLive(full){
 /* graphique FC : 20 dernières minutes, bandes de zones en fond */
 function drawHrChart(){
   const el = $('#hrc'); if (!el) return;
-  const W = el.clientWidth || 600, H = 160, pl = 34, pr = 8, pt = 6, pb = 20, zz = zones();
+  const W = el.clientWidth || 600, H = Math.max(60, el.clientHeight || 120), pl = 34, pr = 8, pt = 6, pb = 18, zz = zones();
   const y0 = zz[1][0] - 10, y1 = S.profile.hrMax + 5;
   const pts = (L.hrLine || []), tEnd = Math.max(L.elapsed, 60), win = 1200, tStart = Math.max(0, tEnd - win);
   const X = t => pl + (t - tStart)/(tEnd - tStart)*(W-pl-pr), Y = v => pt + (1 - (Math.min(y1, Math.max(y0, v)) - y0)/(y1-y0))*(H-pt-pb);
@@ -700,7 +748,7 @@ function gpxConfig(k){
 }
 /* profil d'altitude + pentes appliquées + position */
 function drawEle(el, route, km, sess){
-  const W = el.clientWidth || 600, H = parseInt(getComputedStyle(el).height) || 150, pl = 36, pr = 8, pt = 8, pb = 20;
+  const W = el.clientWidth || 600, H = Math.max(60, el.clientHeight || parseInt(getComputedStyle(el).height) || 150), pl = 36, pr = 8, pt = 8, pb = 20;
   const pts = route.pts, tot = route.km || pts[pts.length-1][3], es = pts.map(p => p[2]);
   const e0 = Math.min(...es), e1 = Math.max(...es), pad = Math.max(5, (e1-e0)*.1);
   const X = d => pl + d/tot*(W-pl-pr), Y = e => pt + (1 - (e - e0 + pad)/(e1 - e0 + 2*pad))*(H-pt-pb);
@@ -819,9 +867,20 @@ function runVoice(c){
     case 'time': return L.on && say(`Encore ${fmin(stepRem()).replace(':', ' minutes ')} sur cette étape, ${Math.round(totalRem()/60)} minutes au total.`);
   }
 }
+const VCMDS = [
+  {k:'v', t:'Régler la vitesse', ex:'« vitesse 8 », « 8 et demi », « 9 virgule 5 »'},
+  {k:'dv', t:'Plus vite, moins vite', ex:'« plus vite », « accélère de 1 », « ralentis »'},
+  {k:'i', t:'Régler la pente', ex:'« pente 6 », « inclinaison 10 », « à plat »'},
+  {k:'di', t:'Plus ou moins de pente', ex:'« plus de pente », « monte », « descends »'},
+  {k:'pause', t:'Pause', ex:'« pause »'},
+  {k:'play', t:'Démarrer ou reprendre', ex:'« reprends », « c\'est parti »'},
+  {k:'next', t:'Étape suivante', ex:'« étape suivante »'},
+  {k:'finish', t:'Terminer la séance', ex:'« terminer la séance »'},
+  {k:'hr', t:'Annoncer le cardio', ex:'« cardio », « pouls »'},
+  {k:'time', t:'Annoncer le temps restant', ex:'« combien de temps »'}];
 function onHeard(alts){
   if ((window.speechSynthesis && speechSynthesis.speaking) || Date.now() < VC.quietUntil) return;
-  for (const a of alts){ const c = voiceCmd(a); if (c){ showHeard(`« ${a} »`, true); beep(1320, 70); runVoice(c); return; } }
+  for (const a of alts){ const c = voiceCmd(a); if (c){ if ((S.settings.vcOff||{})[c.a]) { showHeard(`« ${a} » : commande désactivée`, false); return; } showHeard(`« ${a} »`, true); beep(1320, 70); runVoice(c); return; } }
   showHeard(`« ${alts[0]} » : pas compris`, false);
 }
 function showHeard(t, ok){ const el = $('#vheard'); if (el) { el.textContent = t; el.style.color = ok ? 'var(--teal)' : 'var(--mute)'; } }
@@ -836,22 +895,12 @@ function voiceStart(){
   renderMic(); showHeard('J\'écoute… dites par exemple « vitesse 8 » ou « pente 5 ».', true);
 }
 function voiceStop(){ VC.on = false; try { VC.rec && VC.rec.stop(); } catch(e) {} renderMic(); showHeard('', true); }
-function renderMic(){ const b = $('#lmic'); if (!b) return; b.classList.toggle('on', VC.on); b.setAttribute('aria-pressed', VC.on); b.querySelector('span').textContent = VC.on ? 'Micro actif' : 'Commande vocale'; }
+function renderMic(){ const b = $('#lmic'); if (!b) return; b.classList.toggle('on', VC.on); b.setAttribute('aria-pressed', VC.on); b.title = VC.on ? 'Micro actif' : 'Commande vocale'; }
 function voiceHelp(){
+  const off = S.settings.vcOff || {};
   modal(`<div class="spread"><h2 style="margin:0">Commandes vocales</h2><button class="ghost" data-close>Fermer</button></div>
-  <p class="mute">Touchez le micro une fois : l'appli écoute en continu jusqu'à ce que vous le touchiez à nouveau. Parlez distinctement, assez près du téléphone.</p>
-  <table><tbody>
-  <tr><td><b>« vitesse 8 »</b>, « 8 et demi », « 9 virgule 5 »</td><td>règle la vitesse</td></tr>
-  <tr><td><b>« plus vite »</b>, « accélère de 1 »</td><td>+0,5 km/h (ou la valeur dite)</td></tr>
-  <tr><td><b>« moins vite »</b>, « ralentis »</td><td>−0,5 km/h</td></tr>
-  <tr><td><b>« pente 6 »</b>, « inclinaison 10 »</td><td>règle la pente</td></tr>
-  <tr><td><b>« plus de pente »</b>, « monte »</td><td>+1 %</td></tr>
-  <tr><td><b>« moins de pente »</b>, « descends », « à plat »</td><td>−1 % ou 0 %</td></tr>
-  <tr><td><b>« pause »</b>, « reprends »</td><td>pause / reprise</td></tr>
-  <tr><td><b>« étape suivante »</b></td><td>passe à l'étape suivante</td></tr>
-  <tr><td><b>« cardio »</b>, « combien de temps »</td><td>annonce la FC ou le temps restant</td></tr>
-  <tr><td><b>« terminer la séance »</b></td><td>termine et enregistre</td></tr>
-  </tbody></table>`);
+  <p class="mute">Touchez le micro une fois : l'appli écoute jusqu'à ce que vous le touchiez à nouveau. Activez ou désactivez chaque commande dans Réglages.</p>
+  <table><tbody>${VCMDS.map(c => `<tr style="${off[c.k]?'opacity:.45':''}"><td><b>${c.t}</b>${off[c.k]?' (désactivée)':''}</td><td>${c.ex}</td></tr>`).join('')}</tbody></table>`);
 }
 
 /* ---------- journal ---------- */
@@ -869,12 +918,12 @@ RENDER.journal = () => {
     <div class="fields" style="margin-top:10px"><div><label for="jwd">Date</label><input id="jwd" type="date" value="${today()}"></div><div><label for="jwk">Poids (kg)</label><input id="jwk" type="number" step="0.1"></div></div>
     <div class="row" style="margin-top:10px"><button id="jwadd">Ajouter la pesée</button></div></div>`;
   $('#jadd').onclick = manualSession;
-  $('#v-journal').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (b.dataset.armed) { S.sessions = S.sessions.filter(s => s.id !== b.dataset.del); save(); RENDER.journal(); } else { b.dataset.armed = 1; b.textContent = 'Supprimer ?'; } });
+  $('#v-journal').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (b.dataset.armed) { delSession(b.dataset.del); RENDER.journal(); } else { b.dataset.armed = 1; b.textContent = 'Supprimer ?'; } });
   $('#v-journal').querySelectorAll('[data-wdel]').forEach(b => b.onclick = () => { S.weights = S.weights.filter(w => w.date !== b.dataset.wdel); save(); RENDER.journal(); });
   $('#jwadd').onclick = () => { const d = $('#jwd').value, k = parseFloat($('#jwk').value); if (!d || !(k > 30)) return toast('Date ou poids manquant'); S.weights = S.weights.filter(w => w.date !== d); S.weights.push({date:d, kg:k}); save(); RENDER.journal(); };
 };
 function manualSession(){
-  const pd = planDays().filter(d => d.date <= today() && !doneOn(d.date).length).slice(-6);
+  const pd = planDays().filter(d => d.date <= today() && d.st !== 'skipped' && !doneOn(d.date).length).slice(-6);
   modal(`<h2 style="margin-top:0">Ajouter une séance</h2><p class="mute">Pour une séance faite sans l'appli (par exemple avec l'appli Merach).</p>
     <div class="fields"><div><label for="md0">Date</label><input id="md0" type="date" value="${today()}"></div>
     <div><label for="mr">Type</label><select id="mr">${Object.keys(RINFO).map(k => `<option value="${k}">${RINFO[k].t}</option>`).join('')}<option value="libre">Séance libre</option></select></div>
@@ -925,7 +974,7 @@ RENDER.progres = () => {
   if (lr && lr.b < 0){ const at = (p.target - lr.a)/lr.b, d = new Date(at), perW = r1(-lr.b*7*864e5);
     proj = `Tendance : −${perW} kg par semaine. À ce rythme, ${p.target} kg vers le <b>${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}</b>.`; }
   else if (lr) proj = 'Le poids ne baisse pas encore sur les dernières semaines : regardez la régularité et l\'alimentation.';
-  const pl = planDays(), past = pl.filter(d => d.date < t), done = past.filter(d => doneOn(d.date).length).length;
+  const pl = planDays(), past = pl.filter(d => d.date < t && d.st !== 'skipped'), done = past.filter(d => doneOn(d.date).length).length;
   const reg = past.length ? Math.round(done/past.length*100) : 100;
   const first = [p.start, ws[0]?.date, ...S.sessions.map(s=>s.date)].filter(Boolean).sort()[0];
   const wa = weeksAgg(Math.max(1, Math.min(12, Math.ceil((parse(t) - parse(first))/6048e5) + 1))), maxMin = Math.max(60, ...wa.map(w=>w.min)), maxK = Math.max(500, ...wa.map(w=>w.kcal));
@@ -948,12 +997,14 @@ RENDER.progres = () => {
       ${tests.length >= 2 ? `<p>Depuis le premier test : <b>${tests[tests.length-1].testHr - tests[0].testHr} bpm</b>.</p>` : '<p class="mute">Il faut deux tests pour comparer. Il faut aussi un cardio connecté pendant le test, ou saisir la FC moyenne.</p>'}</div>
     <h2>Allure en course</h2><div class="card"><svg class="chart" id="cs"></svg><p class="mute">Vitesse moyenne des blocs de course (footing et endurance longue).</p></div>
     <h2>Efficacité : vitesse par battement</h2><div class="card"><svg class="chart" id="ce"></svg><p class="mute">Mètres parcourus par battement de cœur sur chaque séance. Ça monte quand la forme progresse.</p></div>
+    <h2>Séances enregistrées</h2><div class="card">${S.sessions.length ? `<div class="scroll"><table><tbody>${[...S.sessions].sort((a,b)=>a.date<b.date?1:-1).slice(0,30).map(x => `<tr><td>${esc(fdate(x.date))}</td><td>${esc(x.title || RNAME(x.role))}<br><small>${fmin(x.dur)} · ${x.dist} km · ${x.kcal} kcal</small></td><td style="text-align:right"><button class="danger" data-pdel="${x.id}" style="min-height:40px;padding:6px 12px">Supprimer</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">Aucune séance enregistrée.</p>'}</div>
     <h2>Ajustements du plan</h2><div class="card">${S.adjust.length ? S.adjust.slice().reverse().map(a => `<div class="note">${esc(fdate(a.date))} : ${esc(a.text)}</div>`).join('') : '<p class="mute">Aucun ajustement encore. Le plan s\'adapte après chaque séance selon votre ressenti, votre FC et les vitesses tenues.</p>'}
       <p class="mute">Allures actuelles : marche ${S.refs.walk} · pente ${S.refs.hill} · footing ${S.refs.run} · fractionné ${S.refs.fast} km/h</p></div>`;
   const st = parse(p.start).getTime(), en = st + nWeeks()*7*864e5;
   lineChart($('#cw'), [{pts:[[st, p.weight],[en, p.target]], c:'var(--teal)', dash:true, dots:false, w:2}, {pts, c:'var(--accent)'}], {fmt:v=>r1(v)});
   lineChart($('#ct'), [{pts:tests.map(s=>[parse(s.date).getTime(), s.testHr]), c:'var(--z5)'}]);
   lineChart($('#cs'), [{pts:runs.map(s=>[parse(s.date).getTime(), s.workSpeed]), c:'var(--z2)'}], {fmt:v=>r1(v)});
+  $('#v-progres').querySelectorAll('[data-pdel]').forEach(b => b.onclick = () => { if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Confirmer'; return; } delSession(b.dataset.pdel); RENDER.progres(); });
   lineChart($('#ce'), [{pts:eff.map(s=>[parse(s.date).getTime(), s.avgSpeed*1000/60/s.avgHr]), c:'var(--z3)'}], {fmt:v=>v.toFixed(2)});
 };
 
@@ -977,6 +1028,10 @@ RENDER.reglages = () => {
       <div><label for="rw">Marche rapide</label><input id="rw" type="number" step="0.1" value="${S.refs.walk}"></div><div><label for="rh">Marche en pente</label><input id="rh" type="number" step="0.1" value="${S.refs.hill}"></div>
       <div><label for="rr">Footing</label><input id="rr" type="number" step="0.1" value="${S.refs.run}"></div><div><label for="rf">Fractionné</label><input id="rf" type="number" step="0.1" value="${S.refs.fast}"></div></div>
       <div class="row" style="margin-top:12px"><button id="rsave">Enregistrer les allures</button></div></div>
+    <h2>Séances manquées</h2><div class="card"><label for="resch">Quand une séance n'est pas faite</label><select id="resch">${Object.entries({auto:'Automatique : la séance clé est reportée, le plan glisse après 3 manquées', shift:'Tout décaler : chaque séance manquée est reportée', skip:'Sauter : la séance est perdue', ask:'Me demander à chaque fois'}).map(([k,v]) => `<option value="${k}" ${ (S.settings.reschedule||'auto')===k?'selected':''}>${v}</option>`).join('')}</select>
+      <small>Dans l'onglet Plan, « Voir » permet aussi de reporter ou de retirer une séance à venir.</small></div>
+    <h2>Commandes vocales</h2><div class="card"><p class="mute">Décochez une commande pour qu'elle soit ignorée. Le micro s'active depuis l'écran de séance.</p>
+      <div id="vcl">${VCMDS.map(c => `<label class="vrow"><input type="checkbox" data-vc="${c.k}" ${(S.settings.vcOff||{})[c.k]?'':'checked'}><span><b>${c.t}</b><br><small>${c.ex}</small></span></label>`).join('')}</div></div>
     <h2>Pendant la séance</h2><div class="card"><div class="days">
       <label><input type="checkbox" id="sv" ${S.settings.voice?'checked':''}>Annonces vocales</label><label><input type="checkbox" id="sb" ${S.settings.beeps?'checked':''}>Bips</label><label><input type="checkbox" id="sa" ${S.settings.autoCtl?'checked':''}>Piloter le tapis</label></div>
       <div class="row" style="margin-top:12px"><button id="tvoice">Tester la voix</button><button id="notif">Activer les notifications</button></div></div>
@@ -995,7 +1050,9 @@ RENDER.reglages = () => {
     save(); toast('Profil enregistré, plan recalculé'); RENDER.reglages();
   };
   $('#rsave').onclick = () => { S.refs = {walk:+$('#rw').value, hill:+$('#rh').value, run:+$('#rr').value, fast:+$('#rf').value}; save(); toast('Allures enregistrées'); };
-  ['sv','sb','sa'].forEach(id => $('#'+id).onchange = () => { S.settings = {voice:$('#sv').checked, beeps:$('#sb').checked, autoCtl:$('#sa').checked}; save(); });
+  ['sv','sb','sa'].forEach(id => $('#'+id).onchange = () => { Object.assign(S.settings, {voice:$('#sv').checked, beeps:$('#sb').checked, autoCtl:$('#sa').checked}); save(); });
+  $('#resch').onchange = () => { S.settings.reschedule = $('#resch').value; save(); toast('Recalage : ' + RESCH[S.settings.reschedule]); };
+  $('#vcl').onchange = e => { const c = e.target.dataset.vc; if (!c) return; S.settings.vcOff = S.settings.vcOff || {}; if (e.target.checked) delete S.settings.vcOff[c]; else S.settings.vcOff[c] = true; save(); };
   $('#tvoice').onclick = () => { beep(880,150,2); say('Bonjour ! Prochaine étape : course, 8 kilomètres heure, pente 1 pour cent.'); };
   $('#notif').onclick = async () => { if (!('Notification' in window)) return toast('Notifications indisponibles ici');
     const r = await Notification.requestPermission(); toast(r === 'granted' ? 'Notifications activées' : 'Notifications refusées'); if (r === 'granted') remind(true); };
@@ -1014,7 +1071,7 @@ function download(name, text, type){
 function remind(force){
   try {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
-    const t = today(), pd = planDays().find(d => d.date === t);
+    const t = today(), pd = planDays().find(d => d.date === t && d.st === 'ok');
     if (!pd || doneOn(t).length) return;
     if (!force && localStorage.getItem('coachT31.notified') === t) return;
     localStorage.setItem('coachT31.notified', t);

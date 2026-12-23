@@ -127,3 +127,73 @@ svg.chart .grid line{stroke:var(--line)}
 .mic svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .mic.on{background:var(--z5);border-color:var(--z5);color:#fff;animation:pulse 1.6s infinite}
 @keyframes pulse{50%{box-shadow:0 0 0 8px rgba(232,69,44,.25)}}
+.vrow{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line);margin:0;color:var(--ink);font-size:15px}
+.vrow:first-child{border-top:0}
+.vrow input{width:22px;height:22px;min-height:0;flex:none;margin-top:2px}
+/* ===== écran de séance sans défilement ===== */
+.live.fit{display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.live.fit .card{margin:0;padding:8px 12px}
+.live.fit .now{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:10px 12px;border-radius:18px}
+.nowtop .kicker{margin:0}
+.tiny{min-height:32px;padding:4px 12px;font-size:14px}
+.live.fit #llabel{font-size:clamp(17px,2.6vh,24px);text-align:center;margin:2px 0 0}
+.ringwrap{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:48px minmax(0,1fr) 48px;align-items:end;gap:2px}
+.ringbox{height:100%;min-height:0;display:flex;justify-content:center;align-items:center}
+.ringbox .ring{height:100%;width:auto;max-width:100%;max-height:100%}
+#vheard{display:block;text-align:center;min-height:1em;font-size:13px}
+.side{display:flex;flex-direction:column;gap:8px;min-height:0}
+.metrics4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.metrics4 .m{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px 8px}
+.metrics4 .m small{font-size:12px}
+.metrics4 .big{font:800 clamp(22px,3.6vh,46px) "Red Hat Display",sans-serif;line-height:1}
+.metrics4 .unit{font-size:12px;color:var(--mute);margin-left:2px}
+.metrics4 .tgt{font-size:11.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.metrics4 .pente{display:flex;align-items:flex-end;justify-content:space-between;gap:2px}
+.metrics4 .slope{width:clamp(34px,8vw,70px);height:auto}
+.metrics4 .zonestrip{height:8px;margin-top:4px}
+.metrics4 .zonestrip b{height:14px;top:-3px}
+.hrcard{flex:0 0 auto;display:flex;flex-direction:column}
+.hrcard svg.chart{height:clamp(60px,11vh,150px)}
+.gpxrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;height:clamp(90px,17vh,220px)}
+.gcard{display:flex;flex-direction:column;min-height:0}
+.gcard #gmap{height:100%}
+.gcard svg.chart{flex:1;height:auto;min-height:0}
+.lbar{display:flex;flex-direction:column;gap:6px;flex:none}
+.side{flex:none}
+.live.fit .adj{gap:6px}
+.live.fit .adj button{min-height:44px;padding:4px;font-size:16px;display:flex;flex-direction:column;align-items:center;line-height:1.1}
+.live.fit .adj small{font-size:11px;color:var(--mute)}
+.live.fit .ctrls{display:grid;grid-template-columns:2fr 1.3fr 1.3fr 56px;gap:6px}
+.live.fit .ctrls button{min-height:50px;font-size:16px;padding:6px}
+.live.fit .mic{min-height:50px;padding:0;display:flex;align-items:center;justify-content:center}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+/* écran large ou presque carré (écran interne du pliable, tablette) */
+@media (min-width:640px) and (min-aspect-ratio:3/4){
+  .live.fit{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:10px}
+  .live.fit .now{grid-row:1;grid-column:1}
+  .live.fit .side{grid-row:1;grid-column:2}
+  .live.fit .lbar{grid-row:2;grid-column:1 / 3;flex-direction:row}
+  .live.fit .lbar .adj{flex:1}
+  .live.fit .lbar .ctrls{flex:1.2}
+  .live.fit .side{flex:initial}
+  .metrics4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .metrics4 .big{font-size:clamp(28px,5.2vh,60px)}
+  .hrcard{flex:1 1 auto;min-height:0}
+  .hrcard svg.chart{flex:1;height:auto;min-height:60px}
+  .gpxrow{height:clamp(110px,24vh,260px)}
+}
+.live.fit .now{flex:1 1 45%;min-height:210px}
+.live.fit .side{flex:0 1 auto;min-height:0}
+.live.fit .hrcard{flex:0 1 auto;min-height:0;overflow:hidden}
+.live.fit .hrcard svg.chart{min-height:40px}
+@media (max-height:700px){.live.fit .hrcard svg.chart{height:60px}.gpxrow{height:90px}}
+@media (min-width:640px) and (min-aspect-ratio:3/4){
+  .live.fit .now{min-height:0}
+  .live.fit .side{min-height:0;overflow:hidden}
+  .live.fit .hrcard{flex:1 1 auto}
+  .live.fit.has-gpx .metrics4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .live.fit.has-gpx .metrics4 .big{font-size:clamp(22px,3.6vh,40px)}
+  .live.fit.has-gpx .metrics4 .slope{display:none}
+}
+.metrics4 .big{white-space:nowrap}
+@media (max-width:639px),(max-aspect-ratio:3/4){.metrics4 .unit{display:none}.metrics4 small::after{content:attr(data-u);margin-left:3px;color:var(--mute)}}
