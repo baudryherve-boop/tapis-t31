@@ -379,3 +379,20 @@ body.locked #tabs,body.locked header#top{pointer-events:none;opacity:.35}
 .gfs .grel{flex-direction:row}.gfs .grel small{display:none}
 .gfs .grel button{min-width:34px}
 @media (max-height:500px) and (orientation:landscape){ .gfs .rcol .gtools{flex-direction:row} }
+/* personnes */
+.brand{display:flex;align-items:center;gap:8px;min-width:0}
+.who{display:flex;align-items:center;gap:6px;padding:3px 10px 3px 3px;border-radius:999px;min-height:36px;background:rgba(255,255,255,.06);border:1px solid var(--line);color:var(--ink);font-weight:700;max-width:150px}
+.who span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;overflow:hidden;flex:none;line-height:1}
+.avatar img{width:100%;height:100%;object-fit:cover}
+.ulist{display:grid;gap:8px;margin:10px 0}
+.urow{display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:16px;padding:6px}
+.urow.cur{border-color:var(--accent)}
+.upick{flex:1;display:flex;gap:12px;align-items:center;text-align:left;background:transparent;border:0;padding:4px}
+.upick small{display:block;color:var(--mute);font-weight:400}
+.uprev{display:flex;justify-content:center;margin:6px 0}
+.avgrid{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
+.av{width:46px;height:46px;min-height:46px;padding:0;font-size:24px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center}
+.av.sel{outline:3px solid var(--accent)}
+.av.col{border:2px solid rgba(255,255,255,.25)}
+@media (max-width:420px){.appname{display:none}}

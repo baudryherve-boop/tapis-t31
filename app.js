@@ -3,7 +3,6 @@
 'use strict';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const KEY = 'coachT31.v1', LIVEKEY = 'coachT31.live';
 const DAYS = ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'];
 const DAYSL = ['dimanche','lundi','mardi','mercredi','jeudi','vendredi','samedi'];
 const MONTHS = ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
@@ -27,6 +26,89 @@ const DEF = () => ({
   refs:{walk:6.0, hill:5.5, run:8.0, fast:10.5},
   sessions:[], weights:[{date:today(), kg:97}], adjust:[], settings:{voice:true, beeps:true, autoCtl:true}
 });
+/* ---------- utilisateurs (plusieurs personnes sur le même appareil) ---------- */
+const AVATARS = ['🏃‍♂️','🏃‍♀️','🚶‍♂️','🚶‍♀️','🦊','🐻','🐼','🦁','🐯','🐨','🐸','🦄','🐧','🦅','⛰️','⭐'];
+const UCOLORS = ['#f7e463','#4fc1c6','#e8452c','#8f7cf7','#5bd17a','#f29b38'];
+function loadUsers(){
+  let u = null; try { u = JSON.parse(localStorage.getItem('coachT31.users')); } catch(e) {}
+  if (!u || !u.list || !u.list.length) { let nm = 'Hervé'; try { nm = JSON.parse(localStorage.getItem('coachT31.v1')).profile.name || nm; } catch(e) {}
+    u = {active:'u1', list:[{id:'u1', name:nm, avatar:'🏃‍♂️', color:'#f7e463'}]}; }
+  return u;
+}
+let USERS = loadUsers();
+const saveUsers = () => { try { localStorage.setItem('coachT31.users', JSON.stringify(USERS)); } catch(e) {} };
+const ukey = id => id === 'u1' ? 'coachT31.v1' : 'coachT31.v1.' + id;
+const lkey = id => id === 'u1' ? 'coachT31.live' : 'coachT31.live.' + id;
+let KEY = ukey(USERS.active), LIVEKEY = lkey(USERS.active);
+const me = () => USERS.list.find(x => x.id === USERS.active) || USERS.list[0];
+function avatarHtml(u, size){ size = size || 34;
+  return `<span class="avatar" style="width:${size}px;height:${size}px;background:${u.color};font-size:${Math.round(size*.58)}px">${u.photo ? `<img src="${u.photo}" alt="">` : esc(u.avatar || '🙂')}</span>`; }
+function renderWho(){ const b = $('#who'); if (!b) return; const u = me(); b.innerHTML = avatarHtml(u, 30) + `<span>${esc(u.name)}</span>`; }
+function switchUser(id){
+  if (id === USERS.active) return closeModal();
+  if (L.on && L.elapsed > 0) return toast('Terminez d\'abord la séance en cours');
+  save(); USERS.active = id; saveUsers(); KEY = ukey(id); LIVEKEY = lkey(id); S = load(); L.on = false;
+  if (typeof cloudPull === 'function') cloudPull();
+  closeModal(); renderWho(); renderConn(); location.hash = 'today'; route(); toast('Bonjour ' + me().name + ' !');
+}
+function usersModal(){
+  modal(`<h2>Qui s'entraîne ?</h2><div class="ulist">${USERS.list.map(u => `<div class="urow ${u.id === USERS.active ? 'cur' : ''}"><button class="upick" data-u="${u.id}">${avatarHtml(u, 48)}<span><b>${esc(u.name)}</b><small>${u.id === USERS.active ? 'profil actif' : 'toucher pour passer sur ce profil'}</small></span></button><button class="ghost" data-ue="${u.id}">Modifier</button></div>`).join('')}</div>
+    ${USERS.list.length < 4 ? '<button id="uadd">+ Ajouter une personne</button>' : ''}
+    <p class="mute">Chaque personne a son profil, son plan, ses séances et ses badges. Le tapis et le cardio restent connectés quand on change de profil.</p><button data-close class="ghost">Fermer</button>`);
+  $('#sheet').querySelectorAll('[data-u]').forEach(b => b.onclick = () => switchUser(b.dataset.u));
+  $('#sheet').querySelectorAll('[data-ue]').forEach(b => b.onclick = () => userForm(b.dataset.ue));
+  if ($('#uadd')) $('#uadd').onclick = () => userForm(null);
+}
+/* formulaire personne : identité + profil physique ; pour une nouvelle personne, crée aussi son plan */
+function userForm(id){
+  const isNew = !id, u = isNew ? {id:'u' + uid(), name:'', avatar:AVATARS[1], color:UCOLORS[1]} : {...USERS.list.find(x => x.id === id)};
+  let st = null; if (!isNew) { try { st = id === USERS.active ? S : JSON.parse(localStorage.getItem(ukey(id))); } catch(e) {} }
+  const p = (st && st.profile) || {age:45, sex:'F', height:165, weight:70, target:65, hrRest:65, hrMax:180, vmax:S.profile.vmax, imax:S.profile.imax, days:[1,3,6], dur:45, hour:'18:30', months:6};
+  modal(`<h2>${isNew ? 'Nouvelle personne' : 'Modifier ' + esc(u.name)}</h2>
+    <div class="uprev" id="uprev">${avatarHtml(u, 72)}</div>
+    <label for="un">Prénom</label><input id="un" value="${esc(u.name)}" placeholder="Prénom" maxlength="20">
+    <label>Avatar</label><div class="avgrid">${AVATARS.map(a => `<button class="av ${a === u.avatar && !u.photo ? 'sel' : ''}" data-av="${a}">${a}</button>`).join('')}<label class="av btn" title="Photo">📷<input type="file" id="uph" accept="image/*" hidden></label></div>
+    <label>Couleur</label><div class="avgrid">${UCOLORS.map(c => `<button class="av col ${c === u.color ? 'sel' : ''}" data-col="${c}" style="background:${c}" aria-label="Couleur"></button>`).join('')}</div>
+    <div class="fields" style="margin-top:10px">
+      <div><label for="ua">Âge</label><input id="ua" type="number" value="${p.age}"></div>
+      <div><label for="usx">Sexe</label><select id="usx"><option value="F" ${p.sex === 'F' ? 'selected' : ''}>Femme</option><option value="H" ${p.sex === 'H' ? 'selected' : ''}>Homme</option></select></div>
+      <div><label for="uh">Taille (cm)</label><input id="uh" type="number" value="${p.height}"></div>
+      <div><label for="uw">Poids actuel (kg)</label><input id="uw" type="number" step="0.1" value="${p.weight}"></div>
+      <div><label for="ut">Poids visé (kg)</label><input id="ut" type="number" step="0.1" value="${p.target}"></div>
+      <div><label for="ur">FC repos</label><input id="ur" type="number" value="${p.hrRest}"></div>
+      <div><label for="um">FC max</label><input id="um" type="number" value="${p.hrMax}"></div>
+      <div><label for="ud">Durée séance (min)</label><input id="ud" type="number" step="5" value="${p.dur}"></div>
+    </div>
+    <label>Jours d'entraînement</label><div class="days">${[1,2,3,4,5,6,0].map(d => `<label><input type="checkbox" class="uday" value="${d}" ${p.days.includes(d) ? 'checked' : ''}>${DAYS[d]}</label>`).join('')}</div>
+    ${isNew ? '<small>FC max inconnue ? Laissez la valeur proposée (calculée avec l\'âge), elle s\'affinera avec le test de forme.</small>' : ''}
+    <div class="row" style="margin-top:14px"><button class="primary" id="usave">${isNew ? 'Créer et commencer' : 'Enregistrer'}</button>${!isNew && id !== 'u1' ? '<button class="danger" id="udel">Supprimer</button>' : ''}<button data-close class="ghost">Annuler</button></div>`);
+  const prev = () => $('#uprev').innerHTML = avatarHtml(u, 72);
+  if (isNew) $('#ua').oninput = () => { const a = +$('#ua').value; if (a > 10) $('#um').value = Math.round(208 - .7*a); };
+  $('#sheet').querySelectorAll('[data-av]').forEach(b => b.onclick = () => { u.avatar = b.dataset.av; delete u.photo; $('#sheet').querySelectorAll('[data-av]').forEach(x => x.classList.toggle('sel', x === b)); prev(); });
+  $('#sheet').querySelectorAll('[data-col]').forEach(b => b.onclick = () => { u.color = b.dataset.col; $('#sheet').querySelectorAll('[data-col]').forEach(x => x.classList.toggle('sel', x === b)); prev(); });
+  $('#uph').onchange = e => { const f = e.target.files[0]; if (!f) return; const img = new Image(); img.onload = () => { const c = document.createElement('canvas'), s = 128, k = Math.min(img.width, img.height); c.width = c.height = s;
+    c.getContext('2d').drawImage(img, (img.width-k)/2, (img.height-k)/2, k, k, 0, 0, s, s); u.photo = c.toDataURL('image/jpeg', .8); prev(); URL.revokeObjectURL(img.src); }; img.src = URL.createObjectURL(f); };
+  $('#usave').onclick = () => {
+    u.name = $('#un').value.trim(); if (!u.name) return toast('Indiquez un prénom');
+    const days = [...$('#sheet').querySelectorAll('.uday:checked')].map(x => +x.value); if (!days.length) return toast('Choisissez au moins un jour');
+    const np = {age:+$('#ua').value, sex:$('#usx').value, height:+$('#uh').value, weight:+$('#uw').value, target:+$('#ut').value, hrRest:+$('#ur').value, hrMax:+$('#um').value, dur:+$('#ud').value, days, name:u.name};
+    if (isNew) {
+      const d = DEF(); Object.assign(d.profile, np, {start:nextMonday(), vmax:S.profile.vmax, imax:S.profile.imax});
+      const lvl = np.age > 60 ? .85 : 1; d.refs = {walk:r1(5.5*lvl), hill:r1(5*lvl), run:r1(7.5*lvl), fast:r1(9.5*lvl)}; d.weights = [{date:today(), kg:np.weight}];
+      try { localStorage.setItem(ukey(u.id), JSON.stringify(d)); } catch(e) {}
+      USERS.list.push(u); saveUsers(); switchUser(u.id);
+    } else {
+      const i = USERS.list.findIndex(x => x.id === u.id); USERS.list[i] = u; saveUsers();
+      if (id === USERS.active) { Object.assign(S.profile, np); save(); route(); } else if (st) { Object.assign(st.profile, np); try { localStorage.setItem(ukey(id), JSON.stringify(st)); } catch(e) {} }
+      closeModal(); renderWho(); toast('Profil enregistré');
+    }
+    if (typeof cloudPush === 'function') cloudPush(true);
+  };
+  if ($('#udel')) $('#udel').onclick = () => { const b = $('#udel'); if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = 'Confirmer : tout son historique sera effacé'; return; }
+    USERS.list = USERS.list.filter(x => x.id !== id); try { localStorage.removeItem(ukey(id)); localStorage.removeItem(lkey(id)); } catch(e) {}
+    if (USERS.active === id) USERS.active = USERS.list[0].id; saveUsers(); KEY = ukey(USERS.active); LIVEKEY = lkey(USERS.active); S = load(); closeModal(); renderWho(); route(); toast('Profil supprimé'); };
+}
+
 let S = load();
 function load(){
   try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.profile) { const d = DEF(); return {...d, ...s, profile:{...d.profile, ...s.profile}, refs:{...d.refs, ...s.refs}, settings:{...d.settings, ...s.settings}}; } } catch(e) {}
@@ -1562,6 +1644,6 @@ function remind(force){
 /* ---------- démarrage ---------- */
 (S.routes || []).forEach(r => { if (!r.id) r.id = uid(); });
 if (!S.badges) { S.badges = {}; const x = badgeStats(); BADGES.forEach(b => { if (b.f(x)) S.badges[b.id] = today(); }); save(); }
-renderConn(); route(); remind(false); autoConnect();
+renderWho(); $('#who').onclick = usersModal; renderConn(); route(); remind(false); autoConnect();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
