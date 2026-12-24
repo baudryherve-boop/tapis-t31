@@ -119,7 +119,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6
 
 /* ---------- synchro Google Drive (dossier caché de l'appli, réservé à Coach T31) ---------- */
 const GCID = '392657847225-ppckht9ordd6f25f6m0kcn9aa8frle87.apps.googleusercontent.com';
-const CLOUD = (() => { let c = {clientId:GCID, on:false, last:0}; try { c = Object.assign(c, JSON.parse(localStorage.getItem('coachT31.cloud'))); } catch(e) {} if (!c.clientId) c.clientId = GCID; return c; })();
+const CLOUD = (() => { let c = {clientId:GCID, on:false, last:0}; try { c = Object.assign(c, JSON.parse(localStorage.getItem('coachT31.cloud'))); } catch(e) {} c.clientId = GCID; return c; })();
 const saveCloud = () => { try { localStorage.setItem('coachT31.cloud', JSON.stringify(CLOUD)); } catch(e) {} };
 const GD = {token:null, exp:0, client:null, busy:false, timer:null, files:null, wait:[]};
 const DAPI = 'https://www.googleapis.com/drive/v3/files', UAPI = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -1706,9 +1706,8 @@ RENDER.reglages = () => {
       <small>Diagnostic Bluetooth (les plus récents en haut) : envoyez-m'en une capture si la vitesse ou la pente ne suit pas.</small><pre id="btlog" class="btlog">${esc((BT.log || []).slice().reverse().join('\n')) || 'Rien pour le moment.'}</pre>
       <p class="mute">Bluetooth : ${hasBT() ? 'disponible dans ce navigateur.' : 'indisponible ici. Ouvrez l\'appli dans Chrome sur Android.'}</p></div>
     <h2>Synchronisation Google Drive</h2><div class="card"><p class="mute">Sauvegarde et restauration automatiques des personnes et de leur historique, pour passer du téléphone à la tablette.</p>
-      <label for="gcid">ID client Google</label><input id="gcid" value="${esc(CLOUD.clientId)}" placeholder="…apps.googleusercontent.com" autocomplete="off">
       <div class="days" style="margin-top:8px"><label><input type="checkbox" id="gcon" ${CLOUD.on ? 'checked' : ''}>Synchroniser automatiquement</label></div>
-      <div class="row" style="margin-top:10px"><button class="primary" id="gcsync">Synchroniser maintenant</button><button class="ghost" id="gchelp">Comment obtenir l'ID client</button></div>
+      <div class="row" style="margin-top:10px"><button class="primary" id="gcsync">Synchroniser maintenant</button></div>
       <small id="cloudst">${cloudStateHtml()}</small></div>
     <h2>Données</h2><div class="card"><p class="mute">Tout est stocké sur cet appareil. Exportez régulièrement une sauvegarde.</p>
       <div class="row" style="margin-bottom:10px"><button class="primary" id="xdrive">Sauvegarder vers Google Drive</button></div>
@@ -1735,10 +1734,8 @@ RENDER.reglages = () => {
   $('#bti2').onclick = tst(() => ftms.incline(2)); $('#bti0').onclick = tst(() => ftms.incline(0));
   $('#btall').onclick = () => { connectTread.all = true; connectTread().finally(() => connectTread.all = false); };
   $('#xdrive').onclick = backupShare;
-  $('#gchelp').onclick = cloudHelp;
-  $('#gcid').onchange = () => { CLOUD.clientId = $('#gcid').value.trim(); GD.token = null; saveCloud(); };
   $('#gcon').onchange = () => { CLOUD.on = $('#gcon').checked; saveCloud(); setCloudState(''); if (CLOUD.on) cloudSync(true); };
-  $('#gcsync').onclick = () => { CLOUD.clientId = $('#gcid').value.trim(); if (!CLOUD.clientId) return cloudHelp(); CLOUD.on = true; $('#gcon').checked = true; saveCloud(); cloudSync(!GD.token); }; $('#bkd').onchange = () => { S.settings.backupDays = +$('#bkd').value; save(); };
+  $('#gcsync').onclick = () => { CLOUD.clientId = GCID; CLOUD.on = true; $('#gcon').checked = true; saveCloud(); cloudSync(!GD.token); }; $('#bkd').onchange = () => { S.settings.backupDays = +$('#bkd').value; save(); };
   $('#xjson').onclick = () => download(`coach-t31-${today()}.json`, JSON.stringify(S, null, 1), 'application/json');
   $('#xcsv').onclick = () => { const h = ['date','type','duree_min','km','kcal','fc_moy','fc_max','vitesse_moy','rpe','test_fc','note'];
     const rows = S.sessions.map(s => [s.date, s.title, r1(s.dur/60), s.dist, s.kcal, s.avgHr||'', s.maxHr||'', s.avgSpeed||'', s.rpe||'', s.testHr||'', (s.note||'').replace(/[;\n]/g,' ')].join(';'));
