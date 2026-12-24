@@ -118,7 +118,8 @@ function save(){ S._t = Date.now(); if (S.sessions.length) delete S._fresh; try 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
 
 /* ---------- synchro Google Drive (dossier caché de l'appli, réservé à Coach T31) ---------- */
-const CLOUD = (() => { try { return Object.assign({clientId:'', on:false, last:0}, JSON.parse(localStorage.getItem('coachT31.cloud'))); } catch(e) { return {clientId:'', on:false, last:0}; } })();
+const GCID = '392657847225-ppckht9ordd6f25f6m0kcn9aa8frle87.apps.googleusercontent.com';
+const CLOUD = (() => { let c = {clientId:GCID, on:false, last:0}; try { c = Object.assign(c, JSON.parse(localStorage.getItem('coachT31.cloud'))); } catch(e) {} if (!c.clientId) c.clientId = GCID; return c; })();
 const saveCloud = () => { try { localStorage.setItem('coachT31.cloud', JSON.stringify(CLOUD)); } catch(e) {} };
 const GD = {token:null, exp:0, client:null, busy:false, timer:null, files:null, wait:[]};
 const DAPI = 'https://www.googleapis.com/drive/v3/files', UAPI = 'https://www.googleapis.com/upload/drive/v3/files';
