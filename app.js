@@ -224,6 +224,7 @@ RENDER.today = () => {
   }
   const live = loadLive();
   $('#v-today').innerHTML = `
+    ${hasBT() && !BT.tread ? `<div class="note spread"><span>Tapis non connecté.</span><button id="tconn">Connecter le tapis</button></div>` : ''}
     ${askMissed().length ? `<div class="note warn"><b>${askMissed().length} séance${askMissed().length>1?'s':''} manquée${askMissed().length>1?'s':''}</b> : ${askMissed().map(d => esc(fdate(d.date)) + ' (' + esc(RINFO[d.role].t) + ')').join(', ')}.<div class="row" style="margin-top:8px"><button id="mpost">Les reporter</button><button class="ghost" id="mskip">Les laisser</button></div></div>` : ''}
     ${live ? `<div class="note warn spread"><span>Une séance a été interrompue (${fmin(live.elapsed)} effectuées).</span><button id="resume">Reprendre</button></div>` : ''}
     <div class="hero">${head}${sessHtml}</div>
@@ -241,6 +242,7 @@ RENDER.today = () => {
     ${coachTip()}`;
   if (np){ $('#go').onclick = () => startFromPlan(np); $('#det').onclick = () => showSteps(genSession(np)); }
   if (live) $('#resume').onclick = () => resumeLive(live);
+  if ($('#tconn')) $('#tconn').onclick = () => connectTread().then(() => location.hash === '#today' && RENDER.today());
   if ($('#bilok')) $('#bilok').onclick = () => { S.seenBilan = ymd(lastWeekMonday()); save(); RENDER.today(); };
   if ($('#bkp')) $('#bkp').onclick = backupShare;
   if (askMissed().length){ const dec = v => { S.missDecisions = S.missDecisions || {}; askMissed().forEach(d => S.missDecisions[d.date] = v); save(); RENDER.today(); toast(v === 'postpone' ? 'Plan recalé' : 'C\'est noté'); };
@@ -327,9 +329,10 @@ function parseTreadmill(dv){
   if (d.hr && Date.now() - BT.hrAt > 5000) setHr(d.hr, 'tapis');
 }
 function setHr(v, src){ if (src !== 'tapis') BT.hrAt = Date.now(); BT.hr = v; BT.hrSrc = src; BT.lastHrAt = Date.now(); showHr(); }
-function showHr(){ const b = $('#cH'); if (b && BT.hrDev) b.textContent = BT.hr ? `♥ ${BT.hr}` : 'Cardio…'; if (L.on && !L.running) drawLive(); }
+function showHr(){ const b = $('#cH'); if (b && (BT.hrDev || BT.hrSrc === 'tapis')) { b.textContent = BT.hr ? `♥ ${BT.hr}${BT.hrSrc === 'tapis' ? ' poignées' : ''}` : 'Cardio…'; b.classList.add('on'); } if (L.on && !L.running) drawLive(); }
 function cpWrite(bytes){
   if (!BT.cp) return Promise.resolve(false);
+  btLog('envoi ' + (OPN[bytes[0]] || bytes[0]) + (bytes[0] === 2 ? ' ' + ((bytes[1] | bytes[2] << 8)/100) + ' km/h' : bytes[0] === 3 ? ' ' + (((bytes[1] | bytes[2] << 8) << 16 >> 16)/10) + ' %' : ''));
   BT.q = BT.q.then(() => (BT.cp.writeValueWithResponse ? BT.cp.writeValueWithResponse(new Uint8Array(bytes)) : BT.cp.writeValue(new Uint8Array(bytes))).then(()=>true)).catch(e => { console.warn('FTMS', e); return false; });
   return BT.q;
 }
@@ -341,10 +344,18 @@ const ftms = {
   speed: v => { const x = Math.round(v*100); return cpWrite([0x02, x & 255, x >> 8]); },
   incline: i => { const x = Math.round(i*10) & 0xffff; return cpWrite([0x03, x & 255, x >> 8]); }
 };
-async function connectTread(){
+/* journal Bluetooth (diagnostic visible dans Réglages) */
+const OPN = {0:'prise de contrôle', 2:'vitesse', 3:'pente', 7:'démarrage', 8:'arrêt/pause'};
+const RES = {1:'OK', 2:'non pris en charge', 3:'valeur refusée', 4:'échec', 5:'contrôle refusé'};
+function btLog(t){ BT.log = (BT.log || []).slice(-39); const d = new Date(); BT.log.push(`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')} ${t}`); const el = $('#btlog'); if (el) el.textContent = BT.log.slice().reverse().join('\n'); }
+async function connectTread(silentDev){
   if (!hasBT()) return modal(btHelp());
   try {
-    const dev = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:[0x1826, 0x180d, 0x180a]});
+    let dev = silentDev;
+    if (!dev) {
+      const saved = S.btTread && S.btTread.name;
+      dev = await navigator.bluetooth.requestDevice(saved && !connectTread.all ? {filters:[{name:saved}, {services:[0x1826]}], optionalServices:[0x1826, 0x180d, 0x180a]} : {acceptAllDevices:true, optionalServices:[0x1826, 0x180d, 0x180a]});
+    }
     toast('Connexion à ' + (dev.name || 'tapis') + '…');
     const gatt = await dev.gatt.connect();
     let svc;
@@ -353,18 +364,60 @@ async function connectTread(){
     const td = await svc.getCharacteristic(0x2acd);
     td.addEventListener('characteristicvaluechanged', e => parseTreadmill(e.target.value));
     await td.startNotifications();
-    BT.tread = dev; BT.cp = null; BT.ctl = false;
+    BT.tread = dev; BT.cp = null; BT.ctl = false; BT.want = {}; BT.refused = {};
+    S.btTread = {name: dev.name || '', id: dev.id}; save();
     try {
       const cp = await svc.getCharacteristic(0x2ad9);
-      cp.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; if (v.getUint8(0) === 0x80 && v.getUint8(1) === 0x00) BT.ctl = v.getUint8(2) === 1 ? true : BT.ctl; });
+      cp.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; if (v.getUint8(0) !== 0x80) return;
+        const op = v.getUint8(1), r = v.getUint8(2); if (op === 0) BT.ctl = r === 1 ? true : BT.ctl;
+        if (r !== 1 && (op === 2 || op === 3)) BT.refused[op] = r;
+        if (r === 1 && (op === 2 || op === 3)) delete BT.refused[op];
+        btLog(`réponse ${OPN[op] || op} : ${RES[r] || r}`); });
       await cp.startNotifications(); BT.cp = cp; await ftms.control();
-    } catch(e) { BT.cp = null; }
-    try { const r = await (await svc.getCharacteristic(0x2ad4)).readValue(); BT.range = [r.getUint16(0,true)/100, r.getUint16(2,true)/100]; } catch(e) {}
-    try { const r = await (await svc.getCharacteristic(0x2ad5)).readValue(); BT.irange = [r.getInt16(0,true)/10, r.getInt16(2,true)/10]; } catch(e) {}
-    dev.addEventListener('gattserverdisconnected', () => { BT.tread = null; BT.cp = null; BT.ctl = false; renderConn(); if (L.on) say('Tapis déconnecté. Passage en mode manuel.'); });
-    renderConn(); toast(BT.cp ? 'Tapis connecté : pilotage automatique possible' : 'Tapis connecté en lecture seule');
+    } catch(e) { BT.cp = null; btLog('pas de point de contrôle : lecture seule'); }
+    try { const st = await svc.getCharacteristic(0x2ada); st.addEventListener('characteristicvaluechanged', e => { const v = e.target.value, o = v.getUint8(0);
+      const names = {1:'réinitialisé', 2:'arrêté/pause', 4:'démarré', 5:'vitesse cible changée', 6:'pente cible changée', 0x14:'arrêté par le tapis'}; btLog('état tapis : ' + (names[o] || ('code ' + o)) + (o === 5 && v.byteLength >= 3 ? ' → ' + (v.getUint16(1,true)/100) + ' km/h' : ''));
+      if (o === 4) { BT.started = Date.now(); BT.want = {}; } }); await st.startNotifications(); } catch(e) {}
+    try { const r = await (await svc.getCharacteristic(0x2ad4)).readValue(); BT.range = [r.getUint16(0,true)/100, r.getUint16(2,true)/100]; btLog(`plage vitesse ${BT.range[0]}–${BT.range[1]} km/h`); } catch(e) {}
+    try { const r = await (await svc.getCharacteristic(0x2ad5)).readValue(); BT.irange = [r.getInt16(0,true)/10, r.getInt16(2,true)/10]; btLog(`plage pente ${BT.irange[0]}–${BT.irange[1]} %`); } catch(e) {}
+    // cardio des poignées : service cardio standard du tapis, s'il existe
+    try { const hs = await gatt.getPrimaryService(0x180d), hc = await hs.getCharacteristic(0x2a37);
+      hc.addEventListener('characteristicvaluechanged', e => { const v = e.target.value, f = v.getUint8(0), h = f & 1 ? v.getUint16(1, true) : v.getUint8(1); if (h > 30 && Date.now() - BT.hrAt > 5000) setHr(h, 'tapis'); });
+      await hc.startNotifications(); BT.treadHr = true; btLog('cardio des poignées disponible'); } catch(e) { BT.treadHr = false; }
+    dev.addEventListener('gattserverdisconnected', () => { BT.tread = null; BT.cp = null; BT.ctl = false; renderConn(); btLog('tapis déconnecté'); if (L.on) say('Tapis déconnecté. Passage en mode manuel.'); });
+    renderConn(); btLog('connecté à ' + (dev.name || 'tapis')); toast(BT.cp ? 'Tapis connecté : pilotage automatique possible' : 'Tapis connecté en lecture seule');
     if (L.on && L.running) applyStep();
-  } catch(e) { if (e.name !== 'NotFoundError') toast('Connexion impossible : ' + e.message); }
+  } catch(e) { if (e.name !== 'NotFoundError') { toast('Connexion impossible : ' + e.message); btLog('échec connexion : ' + e.message); } }
+}
+/* reconnexion sans fenêtre au lancement, si Chrome le permet (appareil déjà autorisé) */
+async function autoConnect(){
+  if (!hasBT() || !navigator.bluetooth.getDevices || !S.btTread || BT.tread) return false;
+  try {
+    const devs = await navigator.bluetooth.getDevices(), dev = devs.find(d => d.id === S.btTread.id) || devs.find(d => d.name && d.name === S.btTread.name);
+    if (!dev) return false;
+    btLog('recherche du tapis…');
+    if (dev.watchAdvertisements) {
+      const ac = new AbortController();
+      dev.addEventListener('advertisementreceived', () => { ac.abort(); connectTread(dev); }, {once:true});
+      await dev.watchAdvertisements({signal: ac.signal});
+      setTimeout(() => ac.abort(), 60000);
+    } else await connectTread(dev);
+    return true;
+  } catch(e) { btLog('reconnexion auto impossible : ' + e.message); return false; }
+}
+/* vérifie chaque seconde que le tapis a bien pris la consigne, sinon la renvoie (le tapis refuse souvent pendant son compte à rebours) */
+function reconcile(){
+  if (!BT.cp || !S.settings.autoCtl || !L.on || !L.running || !step()) return;
+  const now = Date.now(), fresh = BT.data.at && now - BT.data.at < 4000, W = BT.want = BT.want || {};
+  const chk = (k, want, have, tol, send) => {
+    if (!W[k] || W[k].v !== want) { W[k] = {v:want, at:now, n:0}; return; }
+    if (!fresh || have == null || Math.abs(have - want) <= tol || W[k].n >= 5 || now - W[k].at < 3500) return;
+    W[k].n++; W[k].at = now; btLog(`renvoi ${k === 'v' ? 'vitesse ' + want + ' km/h' : 'pente ' + want + ' %'} (le tapis est à ${have})`);
+    ftms.control().then(() => send(want));
+    if (W[k].n === 5) { btLog(`le tapis n'applique pas la ${k === 'v' ? 'vitesse' : 'pente'} demandée`); toast(`Le tapis ne prend pas la ${k === 'v' ? 'vitesse' : 'pente'} : réglez-la à la main`); }
+  };
+  chk('v', tgtV(), BT.data.speed, .25, ftms.speed);
+  chk('i', tgtI(), BT.data.incline, .6, ftms.incline);
 }
 async function connectHr(){
   if (!hasBT()) return modal(btHelp());
@@ -440,9 +493,10 @@ let tick = null;
 function startTimer(){ clearInterval(tick); tick = setInterval(onTick, 1000); }
 async function play(){
   if (!L.on || L.done) return;
+  if (!BT.tread && S.btTread && hasBT() && S.settings.autoCtl && !L.askedConn) { L.askedConn = true; await connectTread(); }
   AC = AC || (window.AudioContext ? new AudioContext() : null); try { AC && AC.resume(); } catch(e) {}
   L.running = true; keepAwake(true);
-  if (BT.cp && S.settings.autoCtl){ await ftms.control(); await ftms.start(); }
+  if (BT.cp && S.settings.autoCtl){ await ftms.control(); await ftms.start(); BT.want = {}; setTimeout(applyStep, 4000); }
   if (L.elapsed === 0) { say(`C'est parti : ${L.sess.title}, ${Math.round(L.sess.total/60)} minutes.`); }
   announce(); applyStep(); startTimer(); if (S.settings.autoLock && !L.locked) setLock(true); drawLive();
 }
@@ -468,6 +522,7 @@ function onTick(){
   if (s.work) L.workV.push(v);
   if (L.elapsed % 5 === 0) L.track.push([L.elapsed, r1(v), r1(i), hr||0]);
   if (L.elapsed % 15 === 0) saveLive();
+  reconcile();
   // alertes zone cardio
   if (hr && L.stepT > 90){
     const zr = zones()[s.z];
@@ -577,7 +632,6 @@ RENDER.live = () => {
         <div class="ringbox"><svg viewBox="0 0 220 220" class="ring" aria-hidden="true">
           <defs><clipPath id="rclip"><circle cx="110" cy="110" r="84"/></clipPath></defs>
           <circle cx="110" cy="110" r="86" class="ring-in"/>
-          <g clip-path="url(#rclip)" id="rbg">${ringBg()}</g>
           <circle cx="110" cy="110" r="98" class="ring-bg"/>
           <circle cx="110" cy="110" r="98" class="ring-fg" id="rfg" transform="rotate(-90 110 110)"/>
           <circle r="9" id="rdot" cx="110" cy="12"/>
@@ -587,6 +641,8 @@ RENDER.live = () => {
         </svg></div>
         <div class="rside right">${G ? '' : '<button class="ringbtn" id="lp30" aria-label="Ajouter 30 secondes">+30</button>'}</div>
       </div>
+      <svg class="sprof" id="sprof" viewBox="0 0 300 56" preserveAspectRatio="none" aria-hidden="true">${ringBg()}</svg>
+      <div class="sprofleg"><span id="sp0">0:00</span><span><i class="sw-v"></i>vitesse <i class="sw-i"></i>pente</span><span id="sp1"></span></div>
       <small id="vheard" aria-live="polite"></small>
     </div>
     <div class="side">
@@ -633,21 +689,22 @@ function fitLive(){
 addEventListener('resize', () => { fitLive(); });
 
 /* fond de l'horloge : une barre par étape (hauteur = vitesse, couleur = zone), ligne de pente, curseur */
-const RB = {x0:30, x1:190, yb:184, h:112};
+const RB = {x0:0, x1:300, yb:56, h:52};
 function ringBg(){
   const st = L.sess.steps, tot = st.reduce((a,x)=>a+x.d,0) || 1, vmax = S.profile.vmax, imax = Math.max(6, ...st.map(x=>x.i));
   let x = RB.x0, bars = '', line = [];
-  st.forEach(z => { const w = z.d/tot*(RB.x1-RB.x0), h = Math.max(6, z.v/vmax*RB.h), iy = RB.yb - 8 - z.i/imax*(RB.h*.9);
-    bars += `<rect x="${x.toFixed(1)}" y="${(RB.yb-h).toFixed(1)}" width="${Math.max(.8, w-.8).toFixed(1)}" height="${h.toFixed(1)}" fill="${ZC[z.z]}"/>`;
+  st.forEach(z => { const w = z.d/tot*(RB.x1-RB.x0), h = Math.max(4, z.v/vmax*RB.h), iy = RB.yb - 3 - z.i/imax*(RB.h*.9);
+    bars += `<rect x="${x.toFixed(2)}" y="${(RB.yb-h).toFixed(1)}" width="${Math.max(.6, w-.6).toFixed(2)}" height="${h.toFixed(1)}" fill="${ZC[z.z]}"/>`;
     line.push(`${x.toFixed(1)},${iy.toFixed(1)}`, `${(x+w).toFixed(1)},${iy.toFixed(1)}`); x += w; });
-  return `<g class="rb-bars">${bars}</g><rect id="rbdone" x="${RB.x0}" y="${RB.yb-RB.h-10}" width="0" height="${RB.h+10}" class="rb-done"/>
-    <polyline points="${line.join(' ')}" class="rb-inc"/><line id="rbcur" x1="${RB.x0}" x2="${RB.x0}" y1="${RB.yb-RB.h-14}" y2="${RB.yb}" class="rb-cur"/>`;
+  return `<g class="rb-bars">${bars}</g><rect id="rbdone" x="${RB.x0}" y="0" width="0" height="${RB.yb}" class="rb-done"/>
+    <polyline points="${line.join(' ')}" class="rb-inc"/><line id="rbcur" x1="${RB.x0}" x2="${RB.x0}" y1="0" y2="${RB.yb}" class="rb-cur"/>`;
 }
 function ringCursor(){
   const st = L.sess.steps, tot = st.reduce((a,x)=>a+x.d,0) || 1;
   let before = 0; for (let k=0;k<L.idx && k<st.length;k++) before += st[k].d;
   const f = Math.min(1, (before + (st[L.idx] ? st[L.idx].d*stepFrac() : 0))/tot), x = RB.x0 + f*(RB.x1-RB.x0);
   const c = $('#rbcur'); if (c) { c.setAttribute('x1', x); c.setAttribute('x2', x); $('#rbdone').setAttribute('width', x - RB.x0); }
+  if ($('#sp1')) { $('#sp0').textContent = fmin(L.elapsed); $('#sp1').textContent = L.sess.gpx ? `${r1(L.dist)} km` : 'fin ' + fmin(tot); }
 }
 /* bonhomme pictogramme : court, marche ou s'arrête selon la séance */
 function runnerSvg(){
@@ -1304,6 +1361,8 @@ RENDER.reglages = () => {
     <h2>Tapis et montre</h2><div class="card">
       <p><b>Tapis Merach T31.</b> L'appli utilise le Bluetooth standard des tapis (FTMS), celui de Kinomap ou Zwift. Fermez l'appli Merach avant de connecter : le tapis n'accepte qu'une connexion à la fois. Si le tapis ne se laisse pas piloter, l'appli passe en mode manuel et annonce les réglages.</p>
       <p><b>Galaxy Watch Ultra.</b> La montre ne diffuse pas son cardio en Bluetooth d'origine. Installez sur la montre une appli Wear OS qui le fait (cherchez « heart rate broadcast » ou « HR BLE » dans le Play Store de la montre), puis touchez « Cardio ». Sinon l'appli prend le cardio des poignées si le tapis l'envoie, ou vous saisissez la FC moyenne à la fin.</p>
+      <div class="row" style="margin:8px 0"><button id="bt4">Test : démarrer à 4 km/h</button><button id="bt6">Test vitesse 6 km/h</button><button id="bti2">Test pente 2 %</button><button id="bti0">Pente 0 %</button><button class="ghost" id="btall">Choisir un autre tapis</button></div>
+      <small>Diagnostic Bluetooth (les plus récents en haut) : envoyez-m'en une capture si la vitesse ou la pente ne suit pas.</small><pre id="btlog" class="btlog">${esc((BT.log || []).slice().reverse().join('\n')) || 'Rien pour le moment.'}</pre>
       <p class="mute">Bluetooth : ${hasBT() ? 'disponible dans ce navigateur.' : 'indisponible ici. Ouvrez l\'appli dans Chrome sur Android.'}</p></div>
     <h2>Données</h2><div class="card"><p class="mute">Tout est stocké sur cet appareil. Exportez régulièrement une sauvegarde.</p>
       <div class="row" style="margin-bottom:10px"><button class="primary" id="xdrive">Sauvegarder vers Google Drive</button></div>
@@ -1325,6 +1384,10 @@ RENDER.reglages = () => {
   $('#tvoice').onclick = () => { beep(880,150,2); say('Bonjour ! Prochaine étape : course, 8 kilomètres heure, pente 1 pour cent.'); };
   $('#notif').onclick = async () => { if (!('Notification' in window)) return toast('Notifications indisponibles ici');
     const r = await Notification.requestPermission(); toast(r === 'granted' ? 'Notifications activées' : 'Notifications refusées'); if (r === 'granted') remind(true); };
+  const tst = f => async () => { if (!BT.cp) return toast('Connectez d\'abord le tapis (bouton Tapis en haut)'); await ftms.control(); f(); };
+  $('#bt4').onclick = tst(() => { ftms.start(); setTimeout(() => ftms.speed(4), 3500); }); $('#bt6').onclick = tst(() => ftms.speed(6));
+  $('#bti2').onclick = tst(() => ftms.incline(2)); $('#bti0').onclick = tst(() => ftms.incline(0));
+  $('#btall').onclick = () => { connectTread.all = true; connectTread().finally(() => connectTread.all = false); };
   $('#xdrive').onclick = backupShare; $('#bkd').onchange = () => { S.settings.backupDays = +$('#bkd').value; save(); };
   $('#xjson').onclick = () => download(`coach-t31-${today()}.json`, JSON.stringify(S, null, 1), 'application/json');
   $('#xcsv').onclick = () => { const h = ['date','type','duree_min','km','kcal','fc_moy','fc_max','vitesse_moy','rpe','test_fc','note'];
@@ -1354,6 +1417,6 @@ function remind(force){
 /* ---------- démarrage ---------- */
 (S.routes || []).forEach(r => { if (!r.id) r.id = uid(); });
 if (!S.badges) { S.badges = {}; const x = badgeStats(); BADGES.forEach(b => { if (b.f(x)) S.badges[b.id] = today(); }); save(); }
-renderConn(); route(); remind(false);
+renderConn(); route(); remind(false); autoConnect();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
