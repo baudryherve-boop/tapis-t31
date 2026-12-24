@@ -622,7 +622,7 @@ RENDER.live = () => {
     return;
   }
   const G = L.sess.gpx;
-  $('#v-live').innerHTML = `<div class="live fit ${G ? 'has-gpx' : ''}" id="lfit">
+  $('#v-live').innerHTML = G ? gpxLiveHtml() : `<div class="live fit ${G ? 'has-gpx' : ''}" id="lfit">
     <div class="now" id="lnow">
       <div class="spread nowtop"><span class="kicker" id="lstepn"></span><span class="row" style="gap:6px;flex-wrap:nowrap"><button class="ghost tiny" id="llock" aria-label="Verrouiller l'écran"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" class="ico"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button><button class="ghost tiny" id="lsteplist">Étapes</button></span></div>
       <h2 id="llabel"></h2>
@@ -676,8 +676,8 @@ RENDER.live = () => {
   if (!G){ $('#lm30').onclick = () => shiftStep(-30); $('#lp30').onclick = () => shiftStep(30); }
   $('#v-live').querySelector('.adj').onclick = e => { const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a; adjust(a==='v+'?.5:a==='v-'?-.5:0, a==='i+'?1:a==='i-'?-1:0); };
   fitLive();
-  if (G) { gpxMap(); }
-  const hc = $('#hrc'); new ResizeObserver(() => drawHrChart()).observe(hc);
+  if (G) { LMAP = null; gpxMap3(); }
+  const hc = $('#hrc'); if (hc) new ResizeObserver(() => drawHrChart()).observe(hc);
   drawLive(true);
 };
 function fitLive(){
@@ -685,6 +685,8 @@ function fitLive(){
   window.scrollTo(0, 0);
   const top = el.getBoundingClientRect().top, pb = parseFloat(getComputedStyle(document.body).paddingBottom) + parseFloat(getComputedStyle($('main')).paddingBottom);
   el.style.height = Math.max(260, window.innerHeight - top - pb) + 'px';
+  const lb = el.querySelector('.gfs .lbar, .lbar'); if (lb && el.classList.contains('gfs')) el.style.setProperty('--lbh', lb.offsetHeight + 'px');
+  if (LMAP && LMAP.gl) LMAP.gl.resize();
 }
 addEventListener('resize', () => { fitLive(); });
 
@@ -928,13 +930,156 @@ function svgMap(box, g){ // carte simplifiée hors ligne
 function gpxProgress(){
   const g = L.sess.gpx; if (!g) return;
   const km = gpxKm(), here = eleAt(g.pts, km), done = g.pts.filter(p => p[3] <= km).map(p => [p[0], p[1]]).concat([[here[0], here[1]]]);
-  if (LMAP && LMAP.m) { LMAP.me.setLatLng([here[0], here[1]]); LMAP.doneL.setLatLngs(done); }
+  if (LMAP && LMAP.gl) gl3Progress(km, here, done);
+  else if (LMAP && LMAP.m) { LMAP.me.setLatLng([here[0], here[1]]); LMAP.doneL.setLatLngs(done); }
   else if (LMAP && LMAP.svg && $('#smme')) { const q = LMAP.P(here); $('#smme').setAttribute('cx', q[0]); $('#smme').setAttribute('cy', q[1]); $('#smdone').setAttribute('points', done.map(p => LMAP.P(p).join(',')).join(' ')); }
   const el = $('#gele'); if (el) drawEle(el, g, km, L.sess);
-  const gi = ghostInfo(), pos = $('#gpos'); if (pos) pos.textContent = `${r1(km)} / ${g.km} km · alt. ${Math.round(here[2])} m` + (gi ? ` · fantôme ${gi.gapM >= 0 ? '+' : '−'}${Math.abs(gi.gapM)} m` : '');
+  const gi = ghostInfo(), pos = $('#gpos'); if (pos) pos.textContent = `${r1(km)} / ${g.km} km · ${Math.round(here[2])} m` + (gi ? ` · fantôme ${gi.gapM >= 0 ? '+' : '−'}${Math.abs(gi.gapM)} m` : '');
   if (gi) { const gh = eleAt(g.pts, gi.km);
     if (LMAP && LMAP.m) { if (!LMAP.gh) LMAP.gh = window.L_.circleMarker([gh[0], gh[1]], {radius:7, color:'#ffffff', weight:3, fillOpacity:0}).addTo(LMAP.m); LMAP.gh.setLatLng([gh[0], gh[1]]); }
     const el2 = $('#gele'); if (el2) { const W = el2.clientWidth || 600, x = 36 + gi.km/(g.km || 1)*(W-44); el2.insertAdjacentHTML('beforeend', `<line x1="${x}" x2="${x}" y1="8" y2="${(el2.clientHeight||150)-20}" stroke="#fff" stroke-dasharray="3 3"/><text x="${x+3}" y="18" style="fill:#fff">fantôme</text>`); } }
+}
+
+/* ---------- parcours GPX : carte plein écran, médaillons, 3D ---------- */
+function gpxLiveHtml(){
+  const lockIco = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" class="ico"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+  return `<div class="live gfs" id="lfit">
+    <div id="gmap" class="gmapfs"></div>
+    <div class="med tl now" id="lnow">
+      <div class="spread nowtop"><span class="kicker" id="lstepn"></span><span class="row" style="gap:4px;flex-wrap:nowrap"><button class="ghost tiny" id="llock" aria-label="Verrouiller l'écran">${lockIco}</button><button class="ghost tiny" id="lsteplist" aria-label="Étapes">☰</button></span></div>
+      <svg viewBox="0 0 220 220" class="ring mring" aria-hidden="true">
+        <circle cx="110" cy="110" r="86" class="ring-in"/><circle cx="110" cy="110" r="98" class="ring-bg"/>
+        <circle cx="110" cy="110" r="98" class="ring-fg" id="rfg" transform="rotate(-90 110 110)"/><circle r="11" id="rdot" cx="110" cy="12"/>
+        <text x="110" y="74" text-anchor="middle" class="ring-sm" id="rstep"></text>
+        <text x="110" y="126" text-anchor="middle" class="ring-big" id="rrem"></text>
+        <text x="110" y="160" text-anchor="middle" class="ring-sm" id="rtot"></text></svg>
+      <b id="llabel"></b><small id="lnext"></small>
+    </div>
+    <div class="rcol">
+    <div class="med tr">
+      <div class="mm"><small>Vitesse</small><div><span class="mbig" id="mv"></span><span class="unit">km/h</span></div><small class="tgt" id="mvt"></small></div>
+      <div class="mm"><small>Pente</small><div><span class="mbig" id="mi"></span><span class="unit">%</span>
+        <svg viewBox="0 0 120 70" class="slope mslope" aria-hidden="true"><line x1="6" y1="62" x2="114" y2="62" class="sl-ground"/><g id="sdeck"><rect x="10" y="52" width="100" height="10" rx="5" class="sl-deck"/><circle cx="96" cy="46" r="5" class="sl-man"/></g></svg></div><small class="tgt" id="mit"></small></div>
+    </div>
+    <div class="gtools">
+      <button id="g3d" aria-label="Basculer 2D ou 3D">3D</button>
+      <button id="gbase" aria-label="Fond de carte"><svg viewBox="0 0 24 24" width="20" height="20" class="ico" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5M3 17l9 5 9-5"/></svg></button>
+      <div class="grel" id="grel"><button id="grm" aria-label="Moins de relief">−</button><span id="grv"></span><button id="grp" aria-label="Plus de relief">+</button><small>relief</small></div>
+      <button id="gfollow" aria-label="Recentrer sur moi" hidden><svg viewBox="0 0 24 24" width="20" height="20" class="ico" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+    </div>
+    </div>
+    <div class="med bl hr">
+      <small>Cardio</small><div><span class="mbig" id="mh"></span><span class="unit">bpm</span></div><small class="tgt" id="mht"></small>
+      <div class="zonestrip"><i class="z1"></i><i class="z2"></i><i class="z3"></i><i class="z4"></i><i class="z5"></i><b id="mhz"></b></div>
+    </div>
+    <div class="med br">
+      <small>Distance</small><div><span class="mbig" id="md"></span><span class="unit">km</span></div><small class="tgt" id="mk"></small>
+      <small id="gpos" class="gpos"></small>
+    </div>
+    <div class="gprof"><svg class="chart" id="gele"></svg></div>
+    <small id="vheard" aria-live="polite"></small>
+    <div class="lbar">
+      <div class="adj"><button data-a="v-">− 0,5<small>km/h</small></button><button data-a="v+">+ 0,5<small>km/h</small></button><button data-a="i-">− 1<small>% pente</small></button><button data-a="i+">+ 1<small>% pente</small></button></div>
+      <div class="ctrls"><button class="primary" id="lplay"></button><button id="lskip">Suivante</button><button class="danger" id="lstop">Terminer</button><button id="lmic" class="mic" aria-pressed="false" aria-label="Commande vocale"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="sr">Micro</span></button></div>
+    </div>
+    <div class="lock" id="lockov" hidden><div class="lockbox">${lockIco.replace(/18/g,'30')}
+      <p>Écran verrouillé</p><button class="primary" id="lkplay"></button><button class="hold" id="lkopen"><i></i><span>Maintenir pour déverrouiller</span></button></div></div>
+  </div>`;
+}
+const BASES = {
+  ignplan: {n:'IGN Plan', u:'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/png', a:'© IGN', mz:19},
+  ignphoto: {n:'IGN Photo aérienne', u:'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg', a:'© IGN', mz:19},
+  otm: {n:'OpenTopoMap', u:'https://tile.opentopomap.org/{z}/{x}/{y}.png', a:'© OpenTopoMap (CC-BY-SA), © OpenStreetMap', mz:17},
+  esri: {n:'Satellite Esri', u:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', a:'© Esri, Maxar, Earthstar', mz:18},
+  osm: {n:'OpenStreetMap', u:'https://tile.openstreetmap.org/{z}/{x}/{y}.png', a:'© OpenStreetMap', mz:19},
+};
+const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+const RELIEFS = [1, 1.5, 2, 2.5, 3];
+function loadMaplibre(){
+  if (window.maplibregl) return Promise.resolve(window.maplibregl);
+  return new Promise((ok, ko) => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'lib/maplibre-gl.css'; document.head.appendChild(css);
+    const s = document.createElement('script'); s.src = 'lib/maplibre-gl.js'; s.onload = () => window.maplibregl ? ok(window.maplibregl) : ko(new Error('MapLibre')); s.onerror = ko; document.head.appendChild(s);
+  });
+}
+function hasWebGL(){ try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch(e) { return false; } }
+const GS = () => (S.settings.map = Object.assign({base:'ignplan', mode:'3d', relief:1.5}, S.settings.map || {}));
+async function gpxMap3(){
+  const g = L.sess.gpx, box = $('#gmap'); if (!box) return;
+  if (!hasWebGL()) { $('.gtools').hidden = true; return gpxMap(); }
+  let ml; try { ml = await loadMaplibre(); } catch(e) { $('.gtools').hidden = true; return gpxMap(); }
+  if (!$('#gmap')) return;
+  const cfg = GS(), sources = {}, layers = [];
+  Object.entries(BASES).forEach(([k, b]) => { sources['b-' + k] = {type:'raster', tiles:[b.u], tileSize:256, maxzoom:b.mz, attribution:b.a};
+    layers.push({id:'b-' + k, type:'raster', source:'b-' + k, layout:{visibility: k === cfg.base ? 'visible' : 'none'}}); });
+  sources.dem = {type:'raster-dem', tiles:[DEM], tileSize:256, maxzoom:15, encoding:'terrarium', attribution:'Relief : Mapzen/AWS Terrain Tiles'};
+  sources.hs = {type:'raster-dem', tiles:[DEM], tileSize:256, maxzoom:15, encoding:'terrarium'};
+  layers.push({id:'hs', type:'hillshade', source:'hs', paint:{'hillshade-exaggeration':.35, 'hillshade-shadow-color':'#1d2a4a'}});
+  const coords = g.pts.map(p => [p[1], p[0]]);
+  sources.route = {type:'geojson', data:{type:'Feature', geometry:{type:'LineString', coordinates:coords}}};
+  sources.done = {type:'geojson', data:{type:'Feature', geometry:{type:'LineString', coordinates:[coords[0], coords[0]]}}};
+  layers.push({id:'route-case', type:'line', source:'route', layout:{'line-join':'round', 'line-cap':'round'}, paint:{'line-color':'#0b1433', 'line-width':9, 'line-opacity':.55}});
+  layers.push({id:'route', type:'line', source:'route', layout:{'line-join':'round', 'line-cap':'round'}, paint:{'line-color':'#4fc1c6', 'line-width':5}});
+  layers.push({id:'done', type:'line', source:'done', layout:{'line-join':'round', 'line-cap':'round'}, paint:{'line-color':'#f7e463', 'line-width':6}});
+  let m;
+  try {
+    m = new ml.Map({container:box, style:{version:8, sources, layers, sky:{'sky-color':'#6fa8e0', 'horizon-color':'#cfe0f0', 'fog-color':'#dde7f1', 'sky-horizon-blend':.6, 'horizon-fog-blend':.5, 'fog-ground-blend':.75, 'atmosphere-blend':['interpolate', ['linear'], ['zoom'], 0, 1, 12, 0]}},
+      bounds: coordsBounds(coords), fitBoundsOptions:{padding:40}, attributionControl:{compact:true}, maxPitch:80, pitchWithRotate:true, centerClampedToGround:false});
+  } catch(e) { $('.gtools').hidden = true; return gpxMap(); }
+  const dot = (cls) => { const d = document.createElement('div'); d.className = 'gmk ' + cls; return d; };
+  const me = new ml.Marker({element:dot('me')}).setLngLat(coords[0]).addTo(m);
+  new ml.Marker({element:dot('end')}).setLngLat(coords[coords.length-1]).addTo(m);
+  LMAP = {gl:m, me, bearing:null, user:0, ml};
+  m.on('error', e => { if (!LMAP.errs) { LMAP.errs = 1; console.warn('carte', e && e.error && e.error.message); } });
+  ['dragstart', 'zoomstart', 'pitchstart', 'rotatestart'].forEach(ev => m.on(ev, e => { if (e.originalEvent) { LMAP.user = Date.now(); $('#gfollow').hidden = false; } }));
+  m.on('load', () => { applyMapMode(true); gpxProgress(); setTimeout(() => box.querySelectorAll('.maplibregl-compact-show').forEach(e => e.classList.remove('maplibregl-compact-show')), 4000); });
+  window.coachMap = () => LMAP;
+  bindGpxTools();
+}
+function coordsBounds(c){ let a = [180, 90, -180, -90]; c.forEach(p => { a[0] = Math.min(a[0], p[0]); a[1] = Math.min(a[1], p[1]); a[2] = Math.max(a[2], p[0]); a[3] = Math.max(a[3], p[1]); }); return [[a[0], a[1]], [a[2], a[3]]]; }
+function applyMapMode(first){
+  if (!LMAP || !LMAP.gl) return; const m = LMAP.gl, cfg = GS();
+  $('#g3d').textContent = cfg.mode === '3d' ? '3D' : '2D';
+  $('#grel').hidden = cfg.mode !== '3d'; $('#grv').textContent = '×' + String(cfg.relief).replace('.', ',');
+  try { m.setTerrain(cfg.mode === '3d' ? {source:'dem', exaggeration:cfg.relief} : null); } catch(e) {}
+  if (first && !L.running) { const b = coordsBounds(L.sess.gpx.pts.map(p => [p[1], p[0]])); m.fitBounds(b, {padding:50, pitch: cfg.mode === '3d' ? 55 : 0, bearing:0, duration: 0}); }
+  else follow(true);
+}
+function bindGpxTools(){
+  $('#g3d').onclick = () => { const c = GS(); c.mode = c.mode === '3d' ? '2d' : '3d'; save(); LMAP.user = 0; applyMapMode(); };
+  $('#grm').onclick = () => setRelief(-1); $('#grp').onclick = () => setRelief(1);
+  $('#gfollow').onclick = () => { LMAP.user = 0; $('#gfollow').hidden = true; follow(true); };
+  $('#gbase').onclick = () => { const cur = GS().base;
+    modal(`<h2>Fond de carte</h2><div class="baselist">${Object.entries(BASES).map(([k, b]) => `<button data-base="${k}" class="${k === cur ? 'primary' : ''}">${b.n}</button>`).join('')}</div><p class="mute">IGN couvre la France en détail. Ailleurs, préférez OpenTopoMap ou le satellite.</p><button data-close class="ghost">Fermer</button>`);
+    $('#sheet').querySelectorAll('[data-base]').forEach(b => b.onclick = () => setBase(b.dataset.base)); };
+}
+function setBase(k){ const c = GS(); if (!BASES[k] || !LMAP || !LMAP.gl) return; Object.keys(BASES).forEach(x => LMAP.gl.setLayoutProperty('b-' + x, 'visibility', x === k ? 'visible' : 'none')); c.base = k; save(); closeModal(); toast(BASES[k].n); }
+function setRelief(d){ const c = GS(), i = Math.max(0, Math.min(RELIEFS.length-1, RELIEFS.indexOf(c.relief) + d)); c.relief = RELIEFS[i < 0 ? 1 : i]; save(); applyMapMode(); }
+/* caméra de poursuite : derrière le coureur, orientée vers la suite du parcours */
+function follow(now){
+  if (!LMAP || !LMAP.gl || (LMAP.user && Date.now() - LMAP.user < 15000)) return;
+  if (LMAP.user) { LMAP.user = 0; const f = $('#gfollow'); if (f) f.hidden = true; }
+  const g = L.sess.gpx, m = LMAP.gl, km = gpxKm(), here = eleAt(g.pts, km), ahead = eleAt(g.pts, Math.min(g.km, km + .15)), back = eleAt(g.pts, Math.max(0, km - .05));
+  const cfg = GS(), three = cfg.mode === '3d';
+  let br = bearingOf(km + .15 > g.km ? back : here, km + .15 > g.km ? here : ahead);
+  if (LMAP.bearing == null) LMAP.bearing = br; else { let d = ((br - LMAP.bearing + 540) % 360) - 180; LMAP.bearing = (LMAP.bearing + d*.35 + 360) % 360; }
+  const H = m.getContainer().clientHeight || 600, tgt = {lng:here[1], lat:here[0], br: three ? LMAP.bearing : 0};
+  const from = LMAP.cam || tgt, t0 = performance.now(), dur = now ? 600 : 1000;
+  cancelAnimationFrame(LMAP.raf);
+  const stepCam = t => { const k = Math.min(1, (t - t0)/dur), d = ((tgt.br - from.br + 540) % 360) - 180;
+    const c = {lng: from.lng + (tgt.lng - from.lng)*k, lat: from.lat + (tgt.lat - from.lat)*k, br: (from.br + d*k + 360) % 360}; LMAP.cam = c;
+    let el = 0; if (three) { try { el = m.queryTerrainElevation([c.lng, c.lat]) || 0; } catch(e) {} }
+    try { m.jumpTo({center:[c.lng, c.lat], elevation: el, zoom: three ? 16.2 : 15.6, pitch: three ? 74 : 0, bearing: c.br, padding:{top: three ? H*.42 : 0, bottom:0, left:0, right:0}}); } catch(e) {}
+    if (k < 1) LMAP.raf = requestAnimationFrame(stepCam); };
+  LMAP.raf = requestAnimationFrame(stepCam);
+}
+function bearingOf(a, b){ const r = Math.PI/180, y = Math.sin((b[1]-a[1])*r)*Math.cos(b[0]*r), x = Math.cos(a[0]*r)*Math.sin(b[0]*r) - Math.sin(a[0]*r)*Math.cos(b[0]*r)*Math.cos((b[1]-a[1])*r); return (Math.atan2(y, x)/r + 360) % 360; }
+function gl3Progress(km, here, done){
+  const m = LMAP.gl; LMAP.me.setLngLat([here[1], here[0]]);
+  const src = m.getSource && m.getSource('done'); if (src) src.setData({type:'Feature', geometry:{type:'LineString', coordinates: done.length > 1 ? done.map(p => [p[1], p[0]]) : [[here[1], here[0]], [here[1], here[0]]]}});
+  const gi = ghostInfo();
+  if (gi) { const gh = eleAt(L.sess.gpx.pts, gi.km); if (!LMAP.gh) { const d = document.createElement('div'); d.className = 'gmk ghost'; LMAP.gh = new LMAP.ml.Marker({element:d}).setLngLat([gh[1], gh[0]]).addTo(m); } LMAP.gh.setLngLat([gh[1], gh[0]]); }
+  if (L.running && km > 0) follow();
 }
 
 /* ---------- fantôme GPX ---------- */
