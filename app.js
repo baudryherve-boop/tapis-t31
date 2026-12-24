@@ -24,7 +24,7 @@ const DEF = () => ({
   profile:{name:'Hervé', age:55, sex:'H', height:170, weight:97, target:88, hrRest:60, hrMax:180, vmax:14, imax:18,
     days:[2,4,5,6,0], dur:60, hour:'18:30', start:nextMonday(), months:6},
   refs:{walk:6.0, hill:5.5, run:8.0, fast:10.5},
-  sessions:[], weights:[{date:today(), kg:97}], adjust:[], settings:{voice:true, beeps:true, autoCtl:true}
+  sessions:[], weights:[{date:today(), kg:97}], adjust:[], settings:{voice:true, beeps:true, autoCtl:true}, _fresh:true
 });
 /* ---------- utilisateurs (plusieurs personnes sur le même appareil) ---------- */
 const AVATARS = ['🏃‍♂️','🏃‍♀️','🚶‍♂️','🚶‍♀️','🦊','🐻','🐼','🦁','🐯','🐨','🐸','🦄','🐧','🦅','⛰️','⭐'];
@@ -36,7 +36,7 @@ function loadUsers(){
   return u;
 }
 let USERS = loadUsers();
-const saveUsers = () => { try { localStorage.setItem('coachT31.users', JSON.stringify(USERS)); } catch(e) {} };
+const saveUsers = () => { const u = USERS.list.find(x => x.id === USERS.active); try { localStorage.setItem('coachT31.users', JSON.stringify(USERS)); } catch(e) {} };
 const ukey = id => id === 'u1' ? 'coachT31.v1' : 'coachT31.v1.' + id;
 const lkey = id => id === 'u1' ? 'coachT31.live' : 'coachT31.live.' + id;
 let KEY = ukey(USERS.active), LIVEKEY = lkey(USERS.active);
@@ -61,7 +61,7 @@ function usersModal(){
 }
 /* formulaire personne : identité + profil physique ; pour une nouvelle personne, crée aussi son plan */
 function userForm(id){
-  const isNew = !id, u = isNew ? {id:'u' + uid(), name:'', avatar:AVATARS[1], color:UCOLORS[1]} : {...USERS.list.find(x => x.id === id)};
+  const isNew = !id, u = isNew ? {id:'u' + uid(), _t:Date.now(), name:'', avatar:AVATARS[1], color:UCOLORS[1]} : {...USERS.list.find(x => x.id === id)};
   let st = null; if (!isNew) { try { st = id === USERS.active ? S : JSON.parse(localStorage.getItem(ukey(id))); } catch(e) {} }
   const p = (st && st.profile) || {age:45, sex:'F', height:165, weight:70, target:65, hrRest:65, hrMax:180, vmax:S.profile.vmax, imax:S.profile.imax, days:[1,3,6], dur:45, hour:'18:30', months:6};
   modal(`<h2>${isNew ? 'Nouvelle personne' : 'Modifier ' + esc(u.name)}</h2>
@@ -93,19 +93,19 @@ function userForm(id){
     const days = [...$('#sheet').querySelectorAll('.uday:checked')].map(x => +x.value); if (!days.length) return toast('Choisissez au moins un jour');
     const np = {age:+$('#ua').value, sex:$('#usx').value, height:+$('#uh').value, weight:+$('#uw').value, target:+$('#ut').value, hrRest:+$('#ur').value, hrMax:+$('#um').value, dur:+$('#ud').value, days, name:u.name};
     if (isNew) {
-      const d = DEF(); Object.assign(d.profile, np, {start:nextMonday(), vmax:S.profile.vmax, imax:S.profile.imax});
+      const d = DEF(); delete d._fresh; d._t = Date.now(); Object.assign(d.profile, np, {start:nextMonday(), vmax:S.profile.vmax, imax:S.profile.imax});
       const lvl = np.age > 60 ? .85 : 1; d.refs = {walk:r1(5.5*lvl), hill:r1(5*lvl), run:r1(7.5*lvl), fast:r1(9.5*lvl)}; d.weights = [{date:today(), kg:np.weight}];
       try { localStorage.setItem(ukey(u.id), JSON.stringify(d)); } catch(e) {}
       USERS.list.push(u); saveUsers(); switchUser(u.id);
     } else {
-      const i = USERS.list.findIndex(x => x.id === u.id); USERS.list[i] = u; saveUsers();
-      if (id === USERS.active) { Object.assign(S.profile, np); save(); route(); } else if (st) { Object.assign(st.profile, np); try { localStorage.setItem(ukey(id), JSON.stringify(st)); } catch(e) {} }
+      u._t = Date.now(); const i = USERS.list.findIndex(x => x.id === u.id); USERS.list[i] = u; saveUsers();
+      if (id === USERS.active) { Object.assign(S.profile, np); delete S._fresh; save(); route(); } else if (st) { Object.assign(st.profile, np); try { localStorage.setItem(ukey(id), JSON.stringify(st)); } catch(e) {} }
       closeModal(); renderWho(); toast('Profil enregistré');
     }
     if (typeof cloudPush === 'function') cloudPush(true);
   };
   if ($('#udel')) $('#udel').onclick = () => { const b = $('#udel'); if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = 'Confirmer : tout son historique sera effacé'; return; }
-    USERS.list = USERS.list.filter(x => x.id !== id); try { localStorage.removeItem(ukey(id)); localStorage.removeItem(lkey(id)); } catch(e) {}
+    USERS.list = USERS.list.filter(x => x.id !== id); USERS.deleted = [...(USERS.deleted || []), id]; try { localStorage.removeItem(ukey(id)); localStorage.removeItem(lkey(id)); } catch(e) {}
     if (USERS.active === id) USERS.active = USERS.list[0].id; saveUsers(); KEY = ukey(USERS.active); LIVEKEY = lkey(USERS.active); S = load(); closeModal(); renderWho(); route(); toast('Profil supprimé'); };
 }
 
@@ -114,8 +114,121 @@ function load(){
   try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.profile) { const d = DEF(); return {...d, ...s, profile:{...d.profile, ...s.profile}, refs:{...d.refs, ...s.refs}, settings:{...d.settings, ...s.settings}}; } } catch(e) {}
   return DEF();
 }
-function save(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e) {} }
+function save(){ S._t = Date.now(); if (S.sessions.length) delete S._fresh; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e) {} if (typeof cloudPush === 'function') cloudPush(); }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+
+/* ---------- synchro Google Drive (dossier caché de l'appli, réservé à Coach T31) ---------- */
+const CLOUD = (() => { try { return Object.assign({clientId:'', on:false, last:0}, JSON.parse(localStorage.getItem('coachT31.cloud'))); } catch(e) { return {clientId:'', on:false, last:0}; } })();
+const saveCloud = () => { try { localStorage.setItem('coachT31.cloud', JSON.stringify(CLOUD)); } catch(e) {} };
+const GD = {token:null, exp:0, client:null, busy:false, timer:null, files:null, wait:[]};
+const DAPI = 'https://www.googleapis.com/drive/v3/files', UAPI = 'https://www.googleapis.com/upload/drive/v3/files';
+function loadGis(){
+  if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
+  return new Promise((ok, ko) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = () => ko(new Error('Google injoignable')); document.head.appendChild(s); });
+}
+/* jeton d'accès : la 1re fois Google demande l'accord ; ensuite il revient sans question (il faut un geste de l'utilisateur) */
+async function gdToken(interactive){
+  if (GD.token && Date.now() < GD.exp - 60000) return GD.token;
+  if (!CLOUD.clientId) throw new Error('Identifiant Google manquant');
+  await loadGis();
+  return new Promise((ok, ko) => {
+    GD.client = google.accounts.oauth2.initTokenClient({client_id: CLOUD.clientId, scope:'https://www.googleapis.com/auth/drive.appdata',
+      callback: r => { if (r.error) return ko(new Error(r.error)); GD.token = r.access_token; GD.exp = Date.now() + (r.expires_in || 3600)*1000; ok(GD.token); },
+      error_callback: e => ko(new Error(e && e.type === 'popup_closed' ? 'Fenêtre Google fermée' : (e && e.type) || 'refus'))});
+    GD.client.requestAccessToken({prompt: interactive ? 'consent' : ''});
+  });
+}
+async function gdFetch(url, opt){
+  const r = await fetch(url, Object.assign({}, opt, {headers: Object.assign({Authorization: 'Bearer ' + GD.token}, (opt && opt.headers) || {})}));
+  if (r.status === 401) { GD.token = null; throw new Error('Session Google expirée'); }
+  if (!r.ok) throw new Error('Drive ' + r.status);
+  return r;
+}
+async function gdList(){ const r = await gdFetch(`${DAPI}?spaces=appDataFolder&pageSize=100&fields=files(id,name,modifiedTime)`); return (await r.json()).files || []; }
+async function gdGet(id){ return (await gdFetch(`${DAPI}/${id}?alt=media`)).json(); }
+async function gdPut(name, obj, files){
+  const f = files.find(x => x.name === name), body = JSON.stringify(obj);
+  if (f) return gdFetch(`${UAPI}/${f.id}?uploadType=media`, {method:'PATCH', headers:{'Content-Type':'application/json'}, body});
+  const b = 'coach' + Date.now(), meta = JSON.stringify({name, parents:['appDataFolder']});
+  const r = await gdFetch(`${UAPI}?uploadType=multipart&fields=id,name`, {method:'POST', headers:{'Content-Type':'multipart/related; boundary=' + b},
+    body:`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`});
+  files.push(await r.json()); return r;
+}
+/* fusion de deux états d'une même personne : on garde tout l'historique des deux côtés, le reste vient du plus récent */
+function mergeState(a, b){
+  if (!a) return b; if (!b) return a;
+  const [n, o] = a._fresh && !b._fresh ? [b, a] : b._fresh && !a._fresh ? [a, b] : (b._t || 0) > (a._t || 0) ? [b, a] : [a, b], m = JSON.parse(JSON.stringify(n));
+  const byId = (x, y, k) => { const map = new Map(); [...(y || []), ...(x || [])].forEach(e => map.set(e[k], e)); return [...map.values()]; };
+  m.sessions = byId(n.sessions, o.sessions, 'id').filter(s => !(m.delSessions || []).concat(o.delSessions || []).includes(s.id)).sort((p, q) => p.date < q.date ? -1 : 1);
+  m.delSessions = [...new Set([...(n.delSessions || []), ...(o.delSessions || [])])];
+  m.weights = byId(n.weights, o.weights, 'date').sort((p, q) => p.date < q.date ? -1 : 1);
+  m.badges = Object.assign({}, o.badges || {}, n.badges || {});
+  m.routes = byId(n.routes, o.routes, 'id');
+  m.custom = byId(n.custom, o.custom, 'id');
+  if (!a._fresh || !b._fresh) delete m._fresh;
+  return m;
+}
+const stamp = st => JSON.stringify([(st.sessions||[]).length, (st.weights||[]).length, st._t || 0]);
+/* synchro complète : profils + données de chaque personne */
+async function cloudSync(interactive){
+  if (!CLOUD.on || !CLOUD.clientId) return;
+  if (GD.busy) return; GD.busy = true; setCloudState('sync');
+  try {
+    await gdToken(interactive);
+    save(); const files = await gdList();
+    // liste des personnes
+    const uf = files.find(f => f.name === 'users.json'); let ru = uf ? await gdGet(uf.id) : null;
+    if (ru && ru.list) { const del = new Set([...(ru.deleted || []), ...(USERS.deleted || [])]); USERS.deleted = [...del];
+      const map = new Map(); [...ru.list, ...USERS.list].forEach(u => { if (!del.has(u.id)) { const prev = map.get(u.id); map.set(u.id, prev && (prev._t || 0) > (u._t || 0) ? prev : u); } });
+      USERS.list = [...map.values()]; if (!USERS.list.find(u => u.id === USERS.active)) USERS.active = USERS.list[0].id; saveUsers(); }
+    await gdPut('users.json', {list:USERS.list, deleted:USERS.deleted || []}, files);
+    // chaque personne
+    let changedActive = false;
+    for (const u of USERS.list) {
+      const name = `user-${u.id}.json`, f = files.find(x => x.name === name);
+      let loc = null; try { loc = JSON.parse(localStorage.getItem(ukey(u.id))); } catch(e) {}
+      const rem = f ? await gdGet(f.id) : null, m = mergeState(loc, rem);
+      if (!m) continue;
+      if (!loc || stamp(m) !== stamp(loc)) { localStorage.setItem(ukey(u.id), JSON.stringify(m)); if (u.id === USERS.active) changedActive = true; }
+      if (!rem || stamp(m) !== stamp(rem)) await gdPut(name, m, files);
+    }
+    (USERS.deleted || []).forEach(id => { const f = files.find(x => x.name === `user-${id}.json`); if (f) gdFetch(`${DAPI}/${f.id}`, {method:'DELETE'}).catch(() => {}); });
+    CLOUD.last = Date.now(); saveCloud(); setCloudState('ok');
+    if (changedActive && !(L.on && L.elapsed > 0)) { S = load(); renderWho(); route(); }
+    else renderWho();
+  } catch(e) { setCloudState('err', e.message); if (interactive) toast('Synchro Google Drive : ' + e.message); }
+  finally { GD.busy = false; }
+}
+/* envoi différé après chaque modification */
+function cloudPush(now){ if (!CLOUD.on) return; clearTimeout(GD.timer); GD.timer = setTimeout(() => { if (GD.token && Date.now() < GD.exp - 60000) cloudSync(false); else GD.pending = true; }, now ? 500 : 8000); }
+function cloudPull(){ if (CLOUD.on && GD.token) cloudSync(false); }
+function setCloudState(s, msg){ GD.state = s; GD.msg = msg || ''; const el = $('#cloudst'); if (el) el.innerHTML = cloudStateHtml(); const d = $('#cC'); if (d) d.className = 'pill cloud ' + s; }
+function cloudStateHtml(){
+  if (!CLOUD.on) return 'Synchronisation désactivée.';
+  if (GD.state === 'sync') return 'Synchronisation en cours…';
+  if (GD.state === 'err') return `Problème : ${esc(GD.msg)}. Touchez « Synchroniser maintenant ».`;
+  return CLOUD.last ? `Dernière synchro : ${new Date(CLOUD.last).toLocaleString('fr-FR', {weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'})}` : 'Pas encore synchronisé.';
+}
+/* au premier geste après l'ouverture : on récupère un jeton Google sans question et on synchronise */
+function cloudOnFirstTap(){
+  if (!CLOUD.on || !CLOUD.clientId) return;
+  const h = () => { document.removeEventListener('pointerup', h, true); if (!GD.token) cloudSync(false); };
+  document.addEventListener('pointerup', h, true);
+  loadGis().catch(() => {});
+}
+function cloudHelp(){
+  modal(`<h2>Créer votre identifiant Google (une seule fois)</h2>
+  <p class="mute">Il autorise Coach T31 à écrire dans un dossier caché de votre Google Drive, réservé à l'appli. Il ne voit pas vos autres fichiers.</p>
+  <ol class="steps">
+    <li>Sur un ordinateur, ouvrez <b>console.cloud.google.com</b> avec votre compte Google, puis créez un projet nommé « Coach T31 ».</li>
+    <li>Menu <b>API et services › Bibliothèque</b> : cherchez « Google Drive API » et cliquez <b>Activer</b>.</li>
+    <li>Menu <b>API et services › Écran de consentement OAuth</b> (ou « Google Auth Platform ») : type <b>Externe</b>, nom « Coach T31 », votre e-mail. Dans <b>Audience / Utilisateurs test</b>, ajoutez votre adresse et celle de la 2e personne si elle a son propre compte.</li>
+    <li>Menu <b>Identifiants › Créer des identifiants › ID client OAuth</b> : type <b>Application Web</b>. Dans <b>Origines JavaScript autorisées</b>, ajoutez <b>https://baudryherve-boop.github.io</b>. Laissez les URI de redirection vides.</li>
+    <li>Copiez l'<b>ID client</b> (il finit par .apps.googleusercontent.com) et collez-le dans Réglages › Synchronisation.</li>
+  </ol>
+  <p class="mute">Sur chaque appareil (téléphone, tablette), collez le même ID client puis connectez le même compte Google : les deux personnes et leurs historiques sont alors partagés.</p>
+  <button data-close class="primary">Compris</button>`);
+}
 
 /* ---------- physiologie ---------- */
 function zones(){
@@ -278,7 +391,7 @@ function askMissed(){
   const t = today(), lim = ymd(addDays(parse(t), -14)), dec = S.missDecisions || {};
   return planDays().filter(d => d.st === 'missed' && d.date >= lim && !dec[d.date]);
 }
-function delSession(id){ S.sessions = S.sessions.filter(s => s.id !== id); save(); toast('Séance supprimée'); }
+function delSession(id){ S.sessions = S.sessions.filter(s => s.id !== id); S.delSessions = [...(S.delSessions || []), id]; save(); toast('Séance supprimée'); }
 function nextPlanned(){
   const t = today(), pl = planDays();
   return pl.find(d => d.st === 'ok' && d.date >= t && !(d.date === t && doneOn(t).length)) || null;
@@ -1591,13 +1704,18 @@ RENDER.reglages = () => {
       <div class="row" style="margin:8px 0"><button id="bt4">Test : démarrer à 4 km/h</button><button id="bt6">Test vitesse 6 km/h</button><button id="bti2">Test pente 2 %</button><button id="bti0">Pente 0 %</button><button class="ghost" id="btall">Choisir un autre tapis</button></div>
       <small>Diagnostic Bluetooth (les plus récents en haut) : envoyez-m'en une capture si la vitesse ou la pente ne suit pas.</small><pre id="btlog" class="btlog">${esc((BT.log || []).slice().reverse().join('\n')) || 'Rien pour le moment.'}</pre>
       <p class="mute">Bluetooth : ${hasBT() ? 'disponible dans ce navigateur.' : 'indisponible ici. Ouvrez l\'appli dans Chrome sur Android.'}</p></div>
+    <h2>Synchronisation Google Drive</h2><div class="card"><p class="mute">Sauvegarde et restauration automatiques des personnes et de leur historique, pour passer du téléphone à la tablette.</p>
+      <label for="gcid">ID client Google</label><input id="gcid" value="${esc(CLOUD.clientId)}" placeholder="…apps.googleusercontent.com" autocomplete="off">
+      <div class="days" style="margin-top:8px"><label><input type="checkbox" id="gcon" ${CLOUD.on ? 'checked' : ''}>Synchroniser automatiquement</label></div>
+      <div class="row" style="margin-top:10px"><button class="primary" id="gcsync">Synchroniser maintenant</button><button class="ghost" id="gchelp">Comment obtenir l'ID client</button></div>
+      <small id="cloudst">${cloudStateHtml()}</small></div>
     <h2>Données</h2><div class="card"><p class="mute">Tout est stocké sur cet appareil. Exportez régulièrement une sauvegarde.</p>
       <div class="row" style="margin-bottom:10px"><button class="primary" id="xdrive">Sauvegarder vers Google Drive</button></div>
       <label for="bkd">Rappel de sauvegarde</label><select id="bkd">${[[7,'Chaque semaine'],[14,'Toutes les 2 semaines'],[30,'Chaque mois'],[0,'Jamais']].map(([v,t]) => `<option value="${v}" ${(S.settings.backupDays ?? 7)==v?'selected':''}>${t}</option>`).join('')}</select>
       <small>Le bouton ouvre le partage Android : choisissez « Enregistrer dans Drive ». Dernière sauvegarde : ${S.lastBackup ? esc(fdate(S.lastBackup)) : 'jamais'}.</small>
       <div class="row" style="margin-top:10px"><button id="xjson">Sauvegarde (JSON)</button><button id="xcsv">Séances (CSV)</button><label class="btn" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Restaurer<input type="file" id="ximp" accept=".json,application/json" hidden></label><button class="danger" id="xreset">Tout effacer</button></div>
       <textarea id="xout" rows="4" hidden aria-label="Export"></textarea></div>`;
-  $('#psave').onclick = () => {
+  $('#psave').onclick = () => { delete S._fresh;
     const days = [0,1,2,3,4,5,6].filter(d => $('#day'+d).checked);
     if (days.length < 2) return toast('Choisissez au moins 2 jours');
     Object.assign(p, {age:+$('#pa').value, height:+$('#ph').value, weight:+$('#pw').value, target:+$('#pt').value, hrRest:+$('#pr').value, hrMax:+$('#pm').value,
@@ -1615,7 +1733,11 @@ RENDER.reglages = () => {
   $('#bt4').onclick = tst(() => { ftms.start(); setTimeout(() => ftms.speed(4), 3500); }); $('#bt6').onclick = tst(() => ftms.speed(6));
   $('#bti2').onclick = tst(() => ftms.incline(2)); $('#bti0').onclick = tst(() => ftms.incline(0));
   $('#btall').onclick = () => { connectTread.all = true; connectTread().finally(() => connectTread.all = false); };
-  $('#xdrive').onclick = backupShare; $('#bkd').onchange = () => { S.settings.backupDays = +$('#bkd').value; save(); };
+  $('#xdrive').onclick = backupShare;
+  $('#gchelp').onclick = cloudHelp;
+  $('#gcid').onchange = () => { CLOUD.clientId = $('#gcid').value.trim(); GD.token = null; saveCloud(); };
+  $('#gcon').onchange = () => { CLOUD.on = $('#gcon').checked; saveCloud(); setCloudState(''); if (CLOUD.on) cloudSync(true); };
+  $('#gcsync').onclick = () => { CLOUD.clientId = $('#gcid').value.trim(); if (!CLOUD.clientId) return cloudHelp(); CLOUD.on = true; $('#gcon').checked = true; saveCloud(); cloudSync(!GD.token); }; $('#bkd').onchange = () => { S.settings.backupDays = +$('#bkd').value; save(); };
   $('#xjson').onclick = () => download(`coach-t31-${today()}.json`, JSON.stringify(S, null, 1), 'application/json');
   $('#xcsv').onclick = () => { const h = ['date','type','duree_min','km','kcal','fc_moy','fc_max','vitesse_moy','rpe','test_fc','note'];
     const rows = S.sessions.map(s => [s.date, s.title, r1(s.dur/60), s.dist, s.kcal, s.avgHr||'', s.maxHr||'', s.avgSpeed||'', s.rpe||'', s.testHr||'', (s.note||'').replace(/[;\n]/g,' ')].join(';'));
@@ -1644,6 +1766,6 @@ function remind(force){
 /* ---------- démarrage ---------- */
 (S.routes || []).forEach(r => { if (!r.id) r.id = uid(); });
 if (!S.badges) { S.badges = {}; const x = badgeStats(); BADGES.forEach(b => { if (b.f(x)) S.badges[b.id] = today(); }); save(); }
-renderWho(); $('#who').onclick = usersModal; renderConn(); route(); remind(false); autoConnect();
+renderWho(); $('#who').onclick = usersModal; cloudOnFirstTap(); renderConn(); route(); remind(false); autoConnect();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }

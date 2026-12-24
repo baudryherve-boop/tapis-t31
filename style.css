@@ -396,3 +396,4 @@ body.locked #tabs,body.locked header#top{pointer-events:none;opacity:.35}
 .av.sel{outline:3px solid var(--accent)}
 .av.col{border:2px solid rgba(255,255,255,.25)}
 @media (max-width:420px){.appname{display:none}}
+ol.steps{padding-left:20px;line-height:1.5}ol.steps li{margin:6px 0}
