@@ -1055,7 +1055,7 @@ function gpxSession(route, o){
     const a = sm[Math.round(km/.05)] || sm[sm.length-1], b = sm[Math.min(sm.length-1, Math.round((km+segLen)/.05))];
     const len = Math.min(segLen, route.km - km), g = len > 0 ? (b[1]-a[1])/(len*1000)*100 : 0;
     const inc = Math.max(0, Math.min(p.imax, Math.round(g*o.scale)));
-    let v = !o.slow ? o.v : route.walk ? Math.max(2, r1(o.v*effort(g*o.scale/100, o.v))) : Math.max(3.5, r1(o.v*(1 - inc*.03)));
+    let v = !o.slow ? o.v : route.walk ? Math.max(2, r1(o.v*effort(inc/100, o.v))) : Math.max(3.5, r1(o.v*(1 - inc*.03)));
     const doux = route.walk && o.warm && km < .399; if (doux) v = Math.min(v, 4.8); // balade 3D : l'échauffement se fait dans le parcours
     if (cur && cur.i === inc && cur.v === v) { cur.endKm = r1x(km + len); continue; }
     cur = {startKm:r1x(km), endKm:r1x(km+len), v:Math.min(p.vmax, route.walk ? WALKVMAX : 99, v), i:inc, z: doux ? 1 : inc >= 8 ? 3 : 2, work:!doux};
