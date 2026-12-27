@@ -1,0 +1,14 @@
+// Ambiance sonore fabriquée dans la page : rumeur de la ville, vent dans les feuilles, eau, pas, pluie, coups de klaxon lointains
+let A=null,N={},vol=.5,actif=false,pasT=0,klax=6;
+function bruit(brun){const n=A.sampleRate*4,b=A.createBuffer(1,n,A.sampleRate),d=b.getChannelData(0);let l=0;for(let i=0;i<n;i++){const w=Math.random()*2-1;if(brun){l=(l+.02*w)/1.02;d[i]=l*3.5}else d[i]=w}for(let i=0;i<2000;i++){const k=i/2000;d[i]=d[i]*k+d[n-2000+i]*(1-k)}return b}
+function piste(b,type,f,q=.5){const s=A.createBufferSource();s.buffer=b;s.loop=true;s.loopEnd=b.duration-2000/A.sampleRate;const x=A.createBiquadFilter();x.type=type;x.frequency.value=f;x.Q.value=q;const g=A.createGain();g.gain.value=0;s.connect(x).connect(g).connect(N.tout);s.start();return g}
+export function sons(on,v=vol){vol=v;actif=on;if(!on){N.tout?.gain.setTargetAtTime(0,A.currentTime,.2);return}
+  if(!A){const K=window.AudioContext||window.webkitAudioContext;if(!K)return;A=new K();N.tout=A.createGain();N.tout.gain.value=0;N.tout.connect(A.destination);N.blanc=bruit(false);N.brun=bruit(true);N.ville=piste(N.brun,'lowpass',420);N.feuilles=piste(N.blanc,'bandpass',3400,.4);N.eau=piste(N.blanc,'bandpass',750,.6);N.pluie=piste(N.blanc,'highpass',2400)}
+  A.resume?.();N.tout.gain.setTargetAtTime(vol,A.currentTime,.4)}
+export function ambianceSonore(dt,{parc,eau,pluie,neige,nuit}){if(!A||!actif)return;Object.assign(sol,{neige,parc});const t=A.currentTime,f=(g,v)=>g.gain.setTargetAtTime(v,t,.8),k=neige?.45:1,ra=1+.35*Math.sin(t*.5)+.2*Math.sin(t*1.31);
+  f(N.ville,(parc?.22:.62)*k*(nuit?.6:1));f(N.feuilles,(parc?.035:.008)*ra*k);f(N.eau,(eau?.05:0)*ra);f(N.pluie,pluie?.05:0);
+  klax-=dt;if(klax<0){klax=12+Math.random()*30;if(!parc){const g=A.createGain();g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.014,t+.03);g.gain.setValueAtTime(.014,t+.25);g.gain.linearRampToValueAtTime(0,t+.33);const p=A.createStereoPanner?.();if(p){p.pan.value=Math.random()*1.6-.8;g.connect(p).connect(N.tout)}else g.connect(N.tout);for(const h of[392,494]){const s=A.createOscillator();s.type='triangle';s.frequency.value=h*(.95+Math.random()*.1);s.connect(g);s.start(t);s.stop(t+.35)}}}}
+const sol={};
+ambianceSonore.pas=(dt,allure)=>{if(!A||!actif)return;const t=A.currentTime,{neige,parc}=sol;
+  if(allure>0){pasT-=dt;if(pasT<=0){pasT=allure>7.5?.36:.52-allure*.01;const s=A.createBufferSource(),x=A.createBiquadFilter(),g=A.createGain();s.buffer=N.blanc;x.type='bandpass';x.frequency.value=neige?1500:parc?620:950+Math.random()*250;x.Q.value=1.1;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.16,t+.008);g.gain.exponentialRampToValueAtTime(.0001,t+(neige?.16:.085));s.connect(x).connect(g).connect(N.tout);s.start(t,Math.random()*3,.2)}}};
+export const pauseSon=v=>{if(A)v?A.suspend():actif&&A.resume()};
