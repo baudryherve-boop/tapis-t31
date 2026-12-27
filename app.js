@@ -672,7 +672,7 @@ function leaveLive(){ LMAP = null; const f = $('#gmap iframe'); if (f) f.remove(
 function clearLive(){ try { localStorage.removeItem(LIVEKEY); } catch(e) {} }
 function resumeLive(x){ Object.assign(L, x, {on:true, running:false}); location.hash = 'live'; RENDER.live(); }
 const step = () => L.sess.steps[L.idx];
-const tgtV = () => Math.min(S.profile.vmax, Math.max(1, r1((L.manualV ?? step().v) )));
+const tgtV = () => Math.min(S.profile.vmax, L.sess.gpx && L.sess.gpx.walk ? WALKVMAX : 99, Math.max(1, r1((L.manualV ?? step().v) )));
 const tgtI = () => Math.min(S.profile.imax, Math.max(0, (L.manualI ?? step().i)));
 function curV(){ if (BT.tread && BT.data.speed != null && Date.now() - BT.data.at < 5000) return BT.data.speed; return L.running ? tgtV() : 0; }
 function curI(){ if (BT.tread && BT.data.incline != null && Date.now() - BT.data.at < 5000) return BT.data.incline; return tgtI(); }
@@ -1042,6 +1042,11 @@ function smoothEle(pts){ // ré-échantillonnage tous les 50 m, moyenne glissant
   for (let km = 0; km <= tot; km += .05) raw.push([km, eleAt(pts, km)[2]]);
   return raw.map((p, k) => { const w = raw.slice(Math.max(0,k-2), k+3); return [p[0], w.reduce((a,q)=>a+q[1],0)/w.length]; });
 }
+/* balades : même effort en montée qu'à plat (coût énergétique de Minetti et coll., 2002) ; la descente ne change pas la consigne du tapis */
+const WALKVMAX = 12;
+function effort(i, v){ if (i <= 0) return 1; i = Math.min(.45, i);
+  const c = v >= 7.5 ? [155.4,-30.4,-43.3,46.3,19.5,3.6] : [280.5,-58.7,-76.8,51.9,19.6,2.5];
+  return Math.max(.3, c[5]/c.reduce((a, k) => a*i + k, 0)); }
 function gpxSession(route, o){
   const p = S.profile, sm = smoothEle(route.pts), steps = [], segLen = .2;
   const wu = o.warm && !route.walk ? [{d:300, v:4.8, i:1, z:1, label:'Échauffement avant le parcours'}] : [];
@@ -1050,10 +1055,10 @@ function gpxSession(route, o){
     const a = sm[Math.round(km/.05)] || sm[sm.length-1], b = sm[Math.min(sm.length-1, Math.round((km+segLen)/.05))];
     const len = Math.min(segLen, route.km - km), g = len > 0 ? (b[1]-a[1])/(len*1000)*100 : 0;
     const inc = Math.max(0, Math.min(p.imax, Math.round(g*o.scale)));
-    let v = o.slow ? Math.max(3.5, r1(o.v*(1 - inc*.03))) : o.v;
+    let v = !o.slow ? o.v : route.walk ? Math.max(2, r1(o.v*effort(g*o.scale/100, o.v))) : Math.max(3.5, r1(o.v*(1 - inc*.03)));
     const doux = route.walk && o.warm && km < .399; if (doux) v = Math.min(v, 4.8); // balade 3D : l'échauffement se fait dans le parcours
     if (cur && cur.i === inc && cur.v === v) { cur.endKm = r1x(km + len); continue; }
-    cur = {startKm:r1x(km), endKm:r1x(km+len), v:Math.min(p.vmax, v), i:inc, z: doux ? 1 : inc >= 8 ? 3 : 2, work:!doux};
+    cur = {startKm:r1x(km), endKm:r1x(km+len), v:Math.min(p.vmax, route.walk ? WALKVMAX : 99, v), i:inc, z: doux ? 1 : inc >= 8 ? 3 : 2, work:!doux};
     steps.push(cur);
   }
   // fusion des tronçons trop courts (< 300 m) avec le précédent
@@ -1072,13 +1077,13 @@ function gpxConfig(k, box = '#gpxcfg'){ // k : rang dans S.routes, ou balade 3D
   const r = typeof k === 'object' ? k : S.routes[k]; if (!r) return;
   ['#gpxcfg', '#walkcfg'].forEach(x => { if ($(x)) $(x).innerHTML = ''; });
   $(box).innerHTML = `<div class="note"><b>${esc(r.name)}</b> · ${r1(r.km)} km · D+ ${r.dplus} m</div>
-    <div class="fields"><div><label for="gv">Vitesse (km/h)</label><input id="gv" type="number" step="0.1" value="${S.refs.walk}"></div>
+    <div class="fields"><div><label for="gv">Vitesse (km/h)</label><input id="gv" type="number" step="0.1" value="${r.walk ? 4.2 : S.refs.walk}"></div>
     <div><label for="gs">Intensité des pentes</label><select id="gs"><option value="1">100 % (réelles)</option><option value="0.75">75 %</option><option value="0.5">50 %</option><option value="1.5">150 %</option></select></div></div>
     <div class="days" style="margin-top:10px"><label><input type="checkbox" id="gslow" checked>Ralentir dans les montées</label><label><input type="checkbox" id="gwarm" checked>${r.walk ? '400 premiers mètres en douceur' : "5 min d'échauffement"}</label></div>
     <svg class="chart" id="gprev" style="height:130px;margin-top:10px"></svg>
     <div class="row" style="margin-top:12px"><button class="primary" id="ggo">Démarrer ${r.walk ? 'cette balade' : 'ce parcours'}</button></div>`;
   const prev = () => { const s = gpxSession(r, opts()); drawEle($('#gprev'), r, 0, s); };
-  const opts = () => ({v:+$('#gv').value || S.refs.walk, scale:+$('#gs').value || 1, slow:$('#gslow').checked, warm:$('#gwarm').checked});
+  const opts = () => ({v:+$('#gv').value || (r.walk ? 4.2 : S.refs.walk), scale:+$('#gs').value || 1, slow:$('#gslow').checked, warm:$('#gwarm').checked});
   ['gv','gs','gslow','gwarm'].forEach(id => $('#'+id).onchange = prev); prev();
   $('#ggo').onclick = () => { const s = gpxSession(r, opts()); newLive(s, null); };
   $(box).scrollIntoView({behavior:'smooth', block:'start'});
