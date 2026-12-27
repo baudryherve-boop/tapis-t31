@@ -1,6 +1,11 @@
 /* Coach T31 : plan, séance guidée (FTMS Bluetooth), journal, progrès. Données en local sur l'appareil. */
 {
 'use strict';
+/* version d'essai : données à part (préfixe différent) et synchro Drive coupée, pour ne jamais toucher à la vraie appli */
+const ESSAI = true, KP = ESSAI ? 'coachT31essai.' : 'coachT31.';
+if (ESSAI) try { if (!localStorage.getItem(KP + 'copie')) { // premier lancement : copie des profils et réglages existants, sans rien modifier
+  Object.keys(localStorage).filter(k => /^coachT31\.(users|v1)/.test(k)).forEach(k => localStorage.setItem(KP + k.slice(9), localStorage.getItem(k)));
+  localStorage.setItem(KP + 'copie', '1'); } } catch(e) {}
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS = ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'];
@@ -30,15 +35,15 @@ const DEF = () => ({
 const AVATARS = ['🏃‍♂️','🏃‍♀️','🚶‍♂️','🚶‍♀️','🦊','🐻','🐼','🦁','🐯','🐨','🐸','🦄','🐧','🦅','⛰️','⭐'];
 const UCOLORS = ['#f7e463','#4fc1c6','#e8452c','#8f7cf7','#5bd17a','#f29b38'];
 function loadUsers(){
-  let u = null; try { u = JSON.parse(localStorage.getItem('coachT31.users')); } catch(e) {}
-  if (!u || !u.list || !u.list.length) { let nm = 'Hervé'; try { nm = JSON.parse(localStorage.getItem('coachT31.v1')).profile.name || nm; } catch(e) {}
+  let u = null; try { u = JSON.parse(localStorage.getItem(KP + 'users')); } catch(e) {}
+  if (!u || !u.list || !u.list.length) { let nm = 'Hervé'; try { nm = JSON.parse(localStorage.getItem(KP + 'v1')).profile.name || nm; } catch(e) {}
     u = {active:'u1', list:[{id:'u1', name:nm, avatar:'🏃‍♂️', color:'#f7e463'}]}; }
   return u;
 }
 let USERS = loadUsers();
-const saveUsers = () => { const u = USERS.list.find(x => x.id === USERS.active); try { localStorage.setItem('coachT31.users', JSON.stringify(USERS)); } catch(e) {} };
-const ukey = id => id === 'u1' ? 'coachT31.v1' : 'coachT31.v1.' + id;
-const lkey = id => id === 'u1' ? 'coachT31.live' : 'coachT31.live.' + id;
+const saveUsers = () => { const u = USERS.list.find(x => x.id === USERS.active); try { localStorage.setItem(KP + 'users', JSON.stringify(USERS)); } catch(e) {} };
+const ukey = id => id === 'u1' ? KP + 'v1' : KP + 'v1.' + id;
+const lkey = id => id === 'u1' ? KP + 'live' : KP + 'live.' + id;
 let KEY = ukey(USERS.active), LIVEKEY = lkey(USERS.active);
 const me = () => USERS.list.find(x => x.id === USERS.active) || USERS.list[0];
 function avatarHtml(u, size){ size = size || 34;
@@ -119,8 +124,8 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6
 
 /* ---------- synchro Google Drive (dossier caché de l'appli, réservé à Coach T31) ---------- */
 const GCID = '392657847225-ppckht9ordd6f25f6m0kcn9aa8frle87.apps.googleusercontent.com';
-const CLOUD = (() => { let c = {clientId:GCID, on:false, last:0}; try { c = Object.assign(c, JSON.parse(localStorage.getItem('coachT31.cloud'))); } catch(e) {} c.clientId = GCID; return c; })();
-const saveCloud = () => { try { localStorage.setItem('coachT31.cloud', JSON.stringify(CLOUD)); } catch(e) {} };
+const CLOUD = (() => { let c = {clientId:GCID, on:false, last:0}; try { c = Object.assign(c, JSON.parse(localStorage.getItem(KP + 'cloud'))); } catch(e) {} c.clientId = GCID; return c; })();
+const saveCloud = () => { try { localStorage.setItem(KP + 'cloud', JSON.stringify(CLOUD)); } catch(e) {} };
 const GD = {token:null, exp:0, client:null, busy:false, timer:null, files:null, wait:[]};
 const DAPI = 'https://www.googleapis.com/drive/v3/files', UAPI = 'https://www.googleapis.com/upload/drive/v3/files';
 function loadGis(){
@@ -172,6 +177,7 @@ function mergeState(a, b){
 const stamp = st => JSON.stringify([(st.sessions||[]).length, (st.weights||[]).length, st._t || 0]);
 /* synchro complète : profils + données de chaque personne */
 async function cloudSync(interactive){
+  if (ESSAI) { if (interactive) toast('Synchro désactivée dans la version d\'essai'); return; }
   if (!CLOUD.on || !CLOUD.clientId) return;
   if (GD.busy) return; GD.busy = true; setCloudState('sync');
   try {
@@ -662,7 +668,7 @@ function newLive(sess, planDate){
 }
 function loadLive(){ try { return JSON.parse(localStorage.getItem(LIVEKEY)); } catch(e) { return null; } }
 function saveLive(){ try { localStorage.setItem(LIVEKEY, JSON.stringify({...L, running:false})); } catch(e) {} }
-function leaveLive(){ LMAP = null; }
+function leaveLive(){ LMAP = null; const f = $('#gmap iframe'); if (f) f.remove(); }
 function clearLive(){ try { localStorage.removeItem(LIVEKEY); } catch(e) {} }
 function resumeLive(x){ Object.assign(L, x, {on:true, running:false}); location.hash = 'live'; RENDER.live(); }
 const step = () => L.sess.steps[L.idx];
@@ -798,6 +804,8 @@ RENDER.live = () => {
     $('#v-live').innerHTML = `<h1>Séance</h1><p class="mute">Lancez la séance du jour, une séance libre ou un parcours GPX.</p>
       <div class="card">${np ? `<h3>Prochaine séance prévue : ${esc(genSession(np).title)}</h3><p class="mute">${esc(fdate(np.date))}</p><button class="primary" id="lgo">Démarrer</button>` : ''}</div>
       ${customHtml()}
+      <div class="card"><h3>Balades 3D</h3><p class="mute">Marchez dans Paris, New York ou face au Cervin. La vue avance à la vitesse du tapis, qui s'incline dans les montées (les descentes passent à 0 %).</p>
+        <div id="walklist" class="walks"></div><div id="walkcfg"></div></div>
       <div class="card"><h3>Parcours GPX</h3><p class="mute">Importez la trace d'une rando ou d'une course : le tapis reproduit ses montées (les descentes passent à 0 %), avec la carte et le dénivelé pendant la séance.</p>
         <label class="btn" style="display:inline-flex;align-items:center;margin:8px 0;color:var(--ink)">Importer un fichier .gpx<input type="file" id="gpxf" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden></label>
         <div id="gpxlist">${routes.map((r,k) => `<div class="spread" style="padding:8px 0;border-top:1px solid var(--line)"><span><b>${esc(r.name)}</b><br><small>${r.km} km · D+ ${r.dplus} m${r.best ? ' · record ' + fmin(r.best.time) : ''}</small></span><span class="row"><button data-gr="${k}">Choisir</button><button class="ghost" data-gd="${k}" aria-label="Supprimer" style="padding:6px 12px">×</button></span></div>`).join('')}</div>
@@ -807,7 +815,7 @@ RENDER.live = () => {
       <div class="card"><h3>Connexions</h3><p class="mute">Allumez le tapis, fermez l'appli Merach, puis touchez « Tapis » en haut. Pour la Galaxy Watch, lancez Heart for Bluetooth sur la montre puis touchez « Cardio ».</p>
       <div class="row"><button id="lct">Connecter le tapis</button><button id="lch">Connecter le cardio</button></div></div>`;
     if (np) $('#lgo').onclick = () => startFromPlan(np);
-    $('#lct').onclick = connectTread; $('#lch').onclick = connectHr; bindCustom();
+    $('#lct').onclick = () => connectTread(); $('#lch').onclick = connectHr; bindCustom(); walkList();
     $('#gpxf').onchange = async e => { const f = e.target.files[0]; if (!f) return;
       try { const r = parseGpx(await f.text(), f.name.replace(/\.gpx$/i,'')); S.routes = [r, ...(S.routes||[])].slice(0, 8); save(); RENDER.live(); gpxConfig(0); }
       catch(err) { toast(err.message || 'Fichier GPX illisible'); } };
@@ -1036,41 +1044,44 @@ function smoothEle(pts){ // ré-échantillonnage tous les 50 m, moyenne glissant
 }
 function gpxSession(route, o){
   const p = S.profile, sm = smoothEle(route.pts), steps = [], segLen = .2;
-  const wu = o.warm ? [{d:300, v:4.8, i:1, z:1, label:'Échauffement avant le parcours'}] : [];
+  const wu = o.warm && !route.walk ? [{d:300, v:4.8, i:1, z:1, label:'Échauffement avant le parcours'}] : [];
   let cur = null;
   for (let km = 0; km < route.km - .01; km += segLen){
     const a = sm[Math.round(km/.05)] || sm[sm.length-1], b = sm[Math.min(sm.length-1, Math.round((km+segLen)/.05))];
     const len = Math.min(segLen, route.km - km), g = len > 0 ? (b[1]-a[1])/(len*1000)*100 : 0;
     const inc = Math.max(0, Math.min(p.imax, Math.round(g*o.scale)));
-    const v = o.slow ? Math.max(3.5, r1(o.v*(1 - inc*.03))) : o.v;
+    let v = o.slow ? Math.max(3.5, r1(o.v*(1 - inc*.03))) : o.v;
+    const doux = route.walk && o.warm && km < .399; if (doux) v = Math.min(v, 4.8); // balade 3D : l'échauffement se fait dans le parcours
     if (cur && cur.i === inc && cur.v === v) { cur.endKm = r1x(km + len); continue; }
-    cur = {startKm:r1x(km), endKm:r1x(km+len), v:Math.min(p.vmax, v), i:inc, z: inc >= 8 ? 3 : 2, work:true};
+    cur = {startKm:r1x(km), endKm:r1x(km+len), v:Math.min(p.vmax, v), i:inc, z: doux ? 1 : inc >= 8 ? 3 : 2, work:!doux};
     steps.push(cur);
   }
   // fusion des tronçons trop courts (< 300 m) avec le précédent
   const merged = [];
-  steps.forEach(s => { const prev = merged[merged.length-1]; if (prev && (s.endKm - s.startKm < .3)) { prev.endKm = s.endKm; } else merged.push(s); });
+  steps.forEach(s => { const prev = merged[merged.length-1]; if (prev && !route.walk && (s.endKm - s.startKm < .3)) { // balade 3D : chaque montée de 200 m est gardée
+    prev.endKm = s.endKm; } else merged.push(s); });
   merged.forEach((s, k) => { const m = Math.round((s.endKm - s.startKm)*1000);
     s.label = s.i === 0 ? `Plat ou descente · ${m} m` : `${s.i >= 6 ? 'Montée' : 'Faux plat'} ${s.i} % · ${m} m`; s.d = Math.round((s.endKm - s.startKm)/s.v*3600); });
   const all = [...wu.map(x => ({...x})), ...merged];
   // l'échauffement est au chrono : décale les distances du parcours
-  return {date:today(), role:'gpx', title:`Parcours : ${route.name}`, desc:'', steps:all, total: all.reduce((a,s)=>a+s.d,0),
-    gpx:{rid:route.id, name:route.name, km:route.km, dplus:route.dplus, pts:route.pts, offsetKm: 0, warm: !!o.warm}};
+  return {date:today(), role:'gpx', title:`${route.walk ? 'Balade' : 'Parcours'} : ${route.name}`, desc:'', steps:all, total: all.reduce((a,s)=>a+s.d,0),
+    gpx:{rid:route.id, name:route.name, km:route.km, dplus:route.dplus, pts:route.pts, offsetKm: 0, warm: !!o.warm && !route.walk, walk: route.walk || null}};
 }
 const r1x = x => Math.round(x*1000)/1000;
-function gpxConfig(k){
-  const r = S.routes[k]; if (!r) return;
-  $('#gpxcfg').innerHTML = `<div class="note"><b>${esc(r.name)}</b> · ${r.km} km · D+ ${r.dplus} m</div>
+function gpxConfig(k, box = '#gpxcfg'){ // k : rang dans S.routes, ou balade 3D
+  const r = typeof k === 'object' ? k : S.routes[k]; if (!r) return;
+  ['#gpxcfg', '#walkcfg'].forEach(x => { if ($(x)) $(x).innerHTML = ''; });
+  $(box).innerHTML = `<div class="note"><b>${esc(r.name)}</b> · ${r1(r.km)} km · D+ ${r.dplus} m</div>
     <div class="fields"><div><label for="gv">Vitesse (km/h)</label><input id="gv" type="number" step="0.1" value="${S.refs.walk}"></div>
     <div><label for="gs">Intensité des pentes</label><select id="gs"><option value="1">100 % (réelles)</option><option value="0.75">75 %</option><option value="0.5">50 %</option><option value="1.5">150 %</option></select></div></div>
-    <div class="days" style="margin-top:10px"><label><input type="checkbox" id="gslow" checked>Ralentir dans les montées</label><label><input type="checkbox" id="gwarm" checked>5 min d'échauffement</label></div>
+    <div class="days" style="margin-top:10px"><label><input type="checkbox" id="gslow" checked>Ralentir dans les montées</label><label><input type="checkbox" id="gwarm" checked>${r.walk ? '400 premiers mètres en douceur' : "5 min d'échauffement"}</label></div>
     <svg class="chart" id="gprev" style="height:130px;margin-top:10px"></svg>
-    <div class="row" style="margin-top:12px"><button class="primary" id="ggo">Démarrer ce parcours</button></div>`;
-  const prev = () => { const s = gpxSession(r, opts()); $('#gprev').dataset.k = k; drawEle($('#gprev'), r, 0, s); };
+    <div class="row" style="margin-top:12px"><button class="primary" id="ggo">Démarrer ${r.walk ? 'cette balade' : 'ce parcours'}</button></div>`;
+  const prev = () => { const s = gpxSession(r, opts()); drawEle($('#gprev'), r, 0, s); };
   const opts = () => ({v:+$('#gv').value || S.refs.walk, scale:+$('#gs').value || 1, slow:$('#gslow').checked, warm:$('#gwarm').checked});
   ['gv','gs','gslow','gwarm'].forEach(id => $('#'+id).onchange = prev); prev();
   $('#ggo').onclick = () => { const s = gpxSession(r, opts()); newLive(s, null); };
-  $('#gpxcfg').scrollIntoView({behavior:'smooth', block:'start'});
+  $(box).scrollIntoView({behavior:'smooth', block:'start'});
 }
 /* profil d'altitude + pentes appliquées + position */
 function drawEle(el, route, km, sess){
@@ -1126,11 +1137,12 @@ function svgMap(box, g){ // carte simplifiée hors ligne
 function gpxProgress(){
   const g = L.sess.gpx; if (!g) return;
   const km = gpxKm(), here = eleAt(g.pts, km), done = g.pts.filter(p => p[3] <= km).map(p => [p[0], p[1]]).concat([[here[0], here[1]]]);
-  if (LMAP && LMAP.gl) gl3Progress(km, here, done);
+  if (LMAP && LMAP.walk) walkSend(km);
+  else if (LMAP && LMAP.gl) gl3Progress(km, here, done);
   else if (LMAP && LMAP.m) { LMAP.me.setLatLng([here[0], here[1]]); LMAP.doneL.setLatLngs(done); }
   else if (LMAP && LMAP.svg && $('#smme')) { const q = LMAP.P(here); $('#smme').setAttribute('cx', q[0]); $('#smme').setAttribute('cy', q[1]); $('#smdone').setAttribute('points', done.map(p => LMAP.P(p).join(',')).join(' ')); }
   const el = $('#gele'); if (el) drawEle(el, g, km, L.sess);
-  const gi = ghostInfo(), pos = $('#gpos'); if (pos) pos.textContent = `${r1(km)} / ${g.km} km · ${Math.round(here[2])} m` + (gi ? ` · fantôme ${gi.gapM >= 0 ? '+' : '−'}${Math.abs(gi.gapM)} m` : '');
+  const gi = ghostInfo(), pos = $('#gpos'); if (pos) pos.textContent = `${r1(km)} / ${r1(g.km)} km · ${Math.round(here[2])} m` + (gi ? ` · fantôme ${gi.gapM >= 0 ? '+' : '−'}${Math.abs(gi.gapM)} m` : '');
   if (gi) { const gh = eleAt(g.pts, gi.km);
     if (LMAP && LMAP.m) { if (!LMAP.gh) LMAP.gh = window.L_.circleMarker([gh[0], gh[1]], {radius:7, color:'#ffffff', weight:3, fillOpacity:0}).addTo(LMAP.m); LMAP.gh.setLatLng([gh[0], gh[1]]); }
     const el2 = $('#gele'); if (el2) { const W = el2.clientWidth || 600, x = 36 + gi.km/(g.km || 1)*(W-44); el2.insertAdjacentHTML('beforeend', `<line x1="${x}" x2="${x}" y1="8" y2="${(el2.clientHeight||150)-20}" stroke="#fff" stroke-dasharray="3 3"/><text x="${x+3}" y="18" style="fill:#fff">fantôme</text>`); } }
@@ -1158,6 +1170,7 @@ function gpxLiveHtml(){
         <svg viewBox="0 0 120 70" class="slope mslope" aria-hidden="true"><line x1="6" y1="62" x2="114" y2="62" class="sl-ground"/><g id="sdeck"><rect x="10" y="52" width="100" height="10" rx="5" class="sl-deck"/><circle cx="96" cy="46" r="5" class="sl-man"/></g></svg></div><small class="tgt" id="mit"></small></div>
     </div>
     <div class="gtools">
+      ${L.sess.gpx.walk ? `<button id="gwalk">${S.settings.walkMap ? 'Balade' : 'Carte'}</button>` : ''}
       <button id="g3d" aria-label="Basculer 2D ou 3D">3D</button>
       <button id="gbase" aria-label="Fond de carte"><svg viewBox="0 0 24 24" width="20" height="20" class="ico" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5M3 17l9 5 9-5"/></svg></button>
       <div class="grel" id="grel"><button id="grm" aria-label="Moins de relief">−</button><span id="grv"></span><button id="grp" aria-label="Plus de relief">+</button><small>relief</small></div>
@@ -1172,6 +1185,7 @@ function gpxLiveHtml(){
       <small>Distance</small><div><span class="mbig" id="md"></span><span class="unit">km</span></div><small class="tgt" id="mk"></small>
       <small id="gpos" class="gpos"></small>
     </div>
+    <p class="gtxt" id="gtxt" role="status" hidden></p>
     <div class="gprof"><svg class="chart" id="gele"></svg></div>
     <small id="vheard" aria-live="polite"></small>
     <div class="lbar">
@@ -1202,6 +1216,7 @@ function hasWebGL(){ try { const c = document.createElement('canvas'); return !!
 const GS = () => (S.settings.map = Object.assign({base:'ignplan', mode:'3d', relief:1.5}, S.settings.map || {}));
 async function gpxMap3(){
   const g = L.sess.gpx, box = $('#gmap'); if (!box) return;
+  if (g.walk) { bindWalkTool(); if (!S.settings.walkMap && hasWebGL()) return walkOpen(g, box); }
   if (!hasWebGL()) { $('.gtools').hidden = true; return gpxMap(); }
   let ml; try { ml = await loadMaplibre(); } catch(e) { $('.gtools').hidden = true; return gpxMap(); }
   if (!$('#gmap')) return;
@@ -1278,8 +1293,43 @@ function gl3Progress(km, here, done){
   if (L.running && km > 0) follow();
 }
 
+/* ---------- balades 3D (dossier balades/) : la vue suit la distance et la vitesse du tapis ---------- */
+let WALKS = null;
+async function loadWalks(){ // liste des balades : [lat, lon, altitude, km] comme un parcours GPX
+  if (!WALKS) WALKS = (await (await fetch('balades/parcours.json')).json()).map(w => ({...w, id:'balade-' + w.id, walk:w.id}));
+  return WALKS;
+}
+async function walkList(){
+  const el = $('#walklist'); if (!el) return;
+  try { const ws = await loadWalks(); if (!$('#walklist')) return;
+    el.innerHTML = ws.map((w, k) => { const b = ((S.walks || {})[w.walk] || {}).best;
+      return `<button class="walk" data-w="${k}"><img src="balades/${w.walk}.jpg" alt="" loading="lazy"><b>${esc(w.name)}</b><small>${r1(w.km)} km · D+ ${w.dplus} m${b ? ' · record ' + fmin(b.time) : ''}<br>${esc(w.desc)}</small></button>`; }).join('');
+    el.querySelectorAll('[data-w]').forEach(b => b.onclick = () => gpxConfig(ws[+b.dataset.w], '#walkcfg'));
+  } catch(e) { el.innerHTML = '<p class="mute">Les balades n\'ont pas pu se charger. Vérifiez la connexion.</p>'; }
+}
+function walkOpen(g, box){
+  document.querySelectorAll('.gtools > :not(#gwalk)').forEach(e => e.hidden = true);
+  box.innerHTML = `<iframe title="Balade : ${esc(g.name)}" src="balades/index.html#tapis=${encodeURIComponent(g.walk)}" allow="autoplay"></iframe>`;
+  LMAP = {walk:g.walk, f:box.firstChild, ready:false, son:null};
+}
+/* une fois par seconde : part du parcours faite et vitesse mesurée ; la vue avance seule entre deux envois */
+function walkSend(km){
+  if (!LMAP.ready || !LMAP.f.contentWindow) return;
+  const m = {tapis: km/L.sess.gpx.km, v: L.running ? curV() : 0, on: L.running}, son = L.running && S.settings.walkSound !== false;
+  if (son !== LMAP.son) m.son = LMAP.son = son;
+  LMAP.f.contentWindow.postMessage(m, location.origin);
+}
+function walkFallback(){ if (!LMAP || !LMAP.walk) return; toast('Vue 3D indisponible : carte affichée'); S.settings.walkMap = true; save(); RENDER.live(); }
+function bindWalkTool(){ const b = $('#gwalk'); if (b) b.onclick = () => { S.settings.walkMap = !S.settings.walkMap; save(); leaveLive(); RENDER.live(); }; }
+addEventListener('message', e => {
+  const d = e.data; if (e.origin !== location.origin || !d || !d.balade || !LMAP || !LMAP.walk || e.source !== LMAP.f.contentWindow) return;
+  if (d.pret) { LMAP.ready = true; walkSend(gpxKm()); }
+  if (d.echec) walkFallback();
+  if (d.texte && L.running) { say(d.texte); const t = $('#gtxt'); if (t) { t.textContent = d.texte; t.hidden = false; clearTimeout(t.k); t.k = setTimeout(() => t.hidden = true, 9000); } }
+});
+
 /* ---------- fantôme GPX ---------- */
-function routeOf(g){ return (S.routes || []).find(r => r.id === g.rid) || null; }
+function routeOf(g){ if (g.walk) { S.walks = S.walks || {}; return S.walks[g.walk] = S.walks[g.walk] || {}; } return (S.routes || []).find(r => r.id === g.rid) || null; }
 function interp(track, x, xi, yi){ // interpolation linéaire dans une piste [[t,km],...]
   if (!track || !track.length) return null;
   if (x <= track[0][xi]) return track[0][yi];
@@ -1753,8 +1803,8 @@ function remind(force){
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
     const t = today(), pd = planDays().find(d => d.date === t && d.st === 'ok');
     if (!pd || doneOn(t).length) return;
-    if (!force && localStorage.getItem('coachT31.notified') === t) return;
-    localStorage.setItem('coachT31.notified', t);
+    if (!force && localStorage.getItem(KP + 'notified') === t) return;
+    localStorage.setItem(KP + 'notified', t);
     const s = genSession(pd), body = `${s.title} · ${Math.round(s.total/60)} min, prévue à ${S.profile.hour}`;
     if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.ready.then(r => r.showNotification('Séance de tapis aujourd\'hui', {body, icon:'icon-192.png', tag:'seance'}));
     else new Notification('Séance de tapis aujourd\'hui', {body});
