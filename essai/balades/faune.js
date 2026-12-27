@@ -24,7 +24,7 @@ const BETES={
  lama:{f:{L:1.15,h:.68,r:.27,cou:[.16,.66],tete:.125,pat:.05,queue:.18,oreille:.10},c:['#d8c8ae','#f3ecdf','#3a2f28'],cou:-.8,n:3},
  daman:{f:{L:.44,h:.07,r:.105,cou:[.06,.06],tete:.07,pat:.024,queue:.02,oreille:.022},c:['#6f5a42','#a68c6a','#201a16'],cou:.3,n:3},
  ecureuil:{f:{L:.24,h:.05,r:.05,cou:[.03,.05],tete:.038,pat:.012,queue:.22,oreille:.02},c:['#8b7b68','#d6cab8','#221c18'],cou:.4,n:2}};
-const LIEU={cervin:['vache','marmotte'],yosemite:['biche','cerf','ecureuil'],canyon:['ecureuil','cerf'],sedona:['ecureuil','biche'],cap:['daman'],machu:['lama'],santorin:['chat'],rome:['chat'],sanary:['chat'],paris:[],park:['ecureuil'],venise:['chat'],terre:['chat'],petra:['chat'],fitz:['lama'],fjord:['biche'],islande:[],muraille:['ecureuil'],rio:['chat']};
+const LIEU={cervin:['vache','marmotte'],yosemite:['biche','cerf','ecureuil'],canyon:['ecureuil','cerf'],sedona:['ecureuil','biche'],cap:['daman'],machu:['lama'],santorin:['chat'],rome:['chat'],sanary:['chat'],paris:[],park:['ecureuil'],venise:['chat'],terre:['chat'],petra:['chat'],fitzroy:['lama'],fjord:['biche'],islande:[],muraille:['ecureuil'],rio:['chat']};
 const coul=c=>{const q=new T.Color(c);return`vec3(${q.r.toFixed(3)},${q.g.toFixed(3)},${q.b.toFixed(3)})`};
 export function faune(scene,conf,{surP,capP,LG,mer,parcs,nuit,pluie,actif}){const r=alea(531+Math.round(LG)),maj=[];let hor=0;
  // ---- bêtes au bord du chemin

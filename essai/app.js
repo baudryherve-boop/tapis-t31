@@ -807,7 +807,7 @@ RENDER.live = () => {
     $('#v-live').innerHTML = `<h1>Séance</h1><p class="mute">Lancez la séance du jour, une séance libre ou un parcours GPX.</p>
       <div class="card">${np ? `<h3>Prochaine séance prévue : ${esc(genSession(np).title)}</h3><p class="mute">${esc(fdate(np.date))}</p>${decorHtml()}<button class="primary" id="lgo">Démarrer</button>` : ''}</div>
       ${customHtml()}
-      <div class="card"><h3>Balades 3D</h3><p class="mute">Marchez dans 22 lieux du monde. La vue avance à la vitesse du tapis.</p><div class="row"><a class="btn" href="#balades">Choisir une balade</a></div></div>
+      <div class="card"><h3>Balades 3D</h3><p class="mute">Marchez dans 30 lieux du monde et quatre mondes imaginaires. La vue avance à la vitesse du tapis.</p><div class="row"><a class="btn" href="#balades">Choisir une balade</a></div></div>
       <div class="card"><h3>Parcours GPX</h3><p class="mute">Importez la trace d'une rando ou d'une course : le tapis reproduit ses montées (les descentes passent à 0 %), avec la carte et le dénivelé pendant la séance.</p>
         <label class="btn" style="display:inline-flex;align-items:center;margin:8px 0;color:var(--ink)">Importer un fichier .gpx<input type="file" id="gpxf" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden></label>
         <div id="gpxlist">${routes.map((r,k) => `<div class="spread" style="padding:8px 0;border-top:1px solid var(--line)"><span><b>${esc(r.name)}</b><br><small>${r.km} km · D+ ${r.dplus} m${r.best ? ' · record ' + fmin(r.best.time) : ''}</small></span><span class="row"><button data-gr="${k}">Choisir</button><button class="ghost" data-gd="${k}" aria-label="Supprimer" style="padding:6px 12px">×</button></span></div>`).join('')}</div>
@@ -1343,7 +1343,7 @@ const MTXT = {neige:'neige', pluie:'pluie', clair:'temps sec'};
 async function walkOpen(g, box){
   document.querySelectorAll('.gtools > :not(#gwalk):not(#gvue):not(#gson)').forEach(e => e.hidden = true);
   const o = WS(), lm = LMAP = {walk:g.walk, f:null, ready:false, son:null, mus:null}; let met = 'clair';
-  if (o.meteo) { const w = (await loadWalks().catch(() => [])).find(x => x.walk === g.walk), m = w && await meteoLieu(w); if (LMAP !== lm || !$('#gmap')) return;
+  if (o.meteo) { const w = (await loadWalks().catch(() => [])).find(x => x.walk === g.walk), m = w && w.fam !== 'reves' && await meteoLieu(w); if (LMAP !== lm || !$('#gmap')) return;
     if (m) { met = m.m; gtxt(`Sur place : ${m.t} °C, ${m.brume ? 'brouillard' : m.nuage ? 'couvert' : MTXT[m.m]}.`); } else gtxt('Météo indisponible : temps dégagé.'); }
   const q = {tapis:g.walk, amb: o.lum === 'jour' && met === 'clair' ? 'jour' : 'lieu', met, jour: o.lum === 'avance' ? 'quatre' : 'non', vue:o.vue, photo: o.photo ? 1 : 0};
   if (o.lum === 'jour' && met !== 'clair') q.amb = met;
