@@ -194,7 +194,7 @@ export function immeubles(L,scene,lieu={}){
     let cx=0,cz=0;for(let i=0;i<n;i++){cx+=r[i*2]/n;cz+=r[i*2+1]/n}const t=tu(cx,cz),hm=forme&&forme!==6?H-rh/10:H;
     const mur=(ax,az,bx,bz,v0,v1,fl,L0,s2=st,cc=c)=>{const dx=bx-ax,dz=bz-az,l=Math.hypot(dx,dz);if(l<.05||v1-v0<.05)return;const nx=dz/l,nz=-dx/l,b=t.p.length/3;t.p.push(ax,sol+v0,az,bx,sol+v0,bz,bx,sol+v1,bz,ax,sol+v1,az);for(let k=0;k<4;k++){t.n.push(nx,0,nz);t.k1.push(...cc);t.k2.push(s2,seed,fl)}t.q.push(0,v0,l,H,l,v0,l,H,l,v1,l,H,0,v1,l,H);t.i.push(b,b+2,b+1,b,b+3,b+2)};
     R.forEach((q,a)=>{const m=anneaux[a][1]||0,k=q.length/2;for(let i=0;i<k;i++){const j=(i+1)%k,ax=q[i*2],az=q[i*2+1],bx=q[j*2],bz=q[j*2+1],vo=m?m[i]:0;const v0=h0||-3;
-      if(vo>=hm-1)continue;if(vo>3||nu){mur(ax,az,bx,bz,vo>3?Math.max(vo-1,v0):v0,hm,2)}else mur(ax,az,bx,bz,v0,hm,a===0&&!h0&&(st<7||st===10||st>16)&&st!==5&&dist<260&&hm>4?1:0);
+      if(vo>=hm-1)continue;if(vo>3||nu){mur(ax,az,bx,bz,vo>3?Math.max(vo-1,v0):v0,hm,vo>3&&!nu&&hm-vo>13&&vo<hm*.62?0:2)}else mur(ax,az,bx,bz,v0,hm,a===0&&!h0&&(st<7||st===10||st>16)&&st!==5&&dist<260&&hm>4?1:0);
       if(st===10&&a===0&&!vo&&!h0&&dist<130&&hm>9)balcons(t,ax,az,bx,bz,sol,hm,c);
       // corniche saillante
       if(a===0&&!vo&&dist<150&&!forme&&!nu&&hm<130&&hm>9&&!(st===10&&h0>4)&&(st<2||st===5||st===6||st===7||st===10)){const dx=bx-ax,dz=bz-az,l=Math.hypot(dx,dz);if(l<2)continue;const nx=dz/l,nz=-dx/l;

@@ -1,7 +1,7 @@
 // Musique du lieu, composée et jouée par la page : aucun enregistrement
 import {contexte} from './sons.js';
 export const AIRS=[['musette','Valse musette'],['jazz','Jazz de club'],['bossa','Bossa-nova'],['mandoline','Mandoline'],['guitare','Guitare du Sud'],['oud','Oud'],['cithare','Cithare'],['andes','Flûte des Andes'],['kalimba','Kalimba'],['desert','Grands espaces'],['nappe','Montagne'],['reve','Rêve']];
-const LIEU={paris:'musette',rome:'mandoline',venise:'mandoline',terre:'mandoline',santorin:'mandoline',sanary:'guitare',miami:'bossa',rio:'bossa',petra:'oud',muraille:'cithare',machu:'andes',fitz:'andes',cap:'kalimba',canyon:'desert',sedona:'desert',cervin:'nappe',yosemite:'nappe',islande:'nappe',fjord:'nappe',iles:'reve',foret:'reve',cite:'reve',planete:'reve'};
+const LIEU={paris:'musette',rome:'mandoline',venise:'mandoline',terre:'mandoline',santorin:'mandoline',sanary:'guitare',miami:'bossa',rio:'bossa',petra:'oud',muraille:'cithare',machu:'andes',fitzroy:'andes',cap:'kalimba',canyon:'desert',sedona:'desert',cervin:'nappe',yosemite:'nappe',islande:'nappe',fjord:'nappe',iles:'reve',foret:'reve',cite:'reve',planete:'reve'};
 export const airDuLieu=id=>LIEU[id]||'jazz';
 const FORCE={musette:1.6,reve:.55,andes:.8};   // niveaux mesurés, ramenés au même volume
 let ac=null,gm,ga,joue=null,tm=0,vol=.25;const R=Math.random,hz=n=>440*2**((n-69)/12),pn=[[1,1,0],[2,.35,0],[3,.12,0]],acc=[[1,.5,-9],[1,.5,9],[2,.22,4]];
