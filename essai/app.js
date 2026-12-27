@@ -380,7 +380,7 @@ function profileBars(sess){
 }
 
 /* ---------- navigation ---------- */
-const VIEWS = ['today','plan','live','journal','progres','reglages'];
+const VIEWS = ['today','plan','live','balades','journal','progres','reglages'];
 function route(){
   let v = location.hash.slice(1); if (!VIEWS.includes(v)) v = 'today';
   VIEWS.forEach(x => { $('#v-'+x).classList.toggle('on', x===v); document.querySelector(`#tabs a[data-v=${x}]`).classList.toggle('on', x===v); });
@@ -421,7 +421,7 @@ RENDER.today = () => {
   if (np){
     const s = genSession(np), isT = np.date === t;
     sessHtml = `<div class="spread"><span class="tag ${isT?'today':''}">${isT?'Aujourd\'hui':esc(fdate(np.date))}</span><small>${Math.round(s.total/60)} min · ≈ ${s.estKm} km · ≈ ${s.estKcal} kcal</small></div>
-      <h1 style="margin-top:10px">${esc(s.title)}</h1><p class="mute">${esc(s.desc)}</p>${profileBars(s)}
+      <h1 style="margin-top:10px">${esc(s.title)}</h1><p class="mute">${esc(s.desc)}</p>${profileBars(s)}${decorHtml()}
       <div class="row" style="margin-top:14px"><button class="primary" id="go">Démarrer la séance</button><button id="det">Voir les étapes</button></div>`;
   }
   const live = loadLive();
@@ -442,7 +442,7 @@ RENDER.today = () => {
     ${showBilan() ? reportHtml(weekReport(lastWeekMonday()), 'Bilan de la semaine dernière') + '<div class="row" style="margin:-6px 0 14px"><button class="ghost" id="bilok">Masquer ce bilan</button></div>' : ''}
     ${backupDue() ? `<div class="note spread"><span>Pensez à sauvegarder vos données (dernière : ${S.lastBackup ? esc(fdate(S.lastBackup)) : 'jamais'}).</span><button id="bkp">Sauvegarder vers Drive</button></div>` : ''}
     ${coachTip()}`;
-  if (np){ $('#go').onclick = () => startFromPlan(np); $('#det').onclick = () => showSteps(genSession(np)); }
+  bindDecor(); if (np){ $('#go').onclick = () => startFromPlan(np); $('#det').onclick = () => showSteps(genSession(np)); }
   if (live) $('#resume').onclick = () => resumeLive(live);
   if ($('#tconn')) $('#tconn').onclick = () => connectTread().then(() => location.hash === '#today' && RENDER.today());
   if ($('#bilok')) $('#bilok').onclick = () => { S.seenBilan = ymd(lastWeekMonday()); save(); RENDER.today(); };
@@ -492,9 +492,9 @@ RENDER.plan = () => {
     const pd = pl.find(d => d.date === b.dataset.date), s = genSession(pd);
     const ov = S.slotOverride = S.slotOverride || {};
     showSteps(s); $('#sheet').insertAdjacentHTML('beforeend', ov[pd.date] ? `<div class="row" style="margin-top:14px"><button class="primary" id="rest">Rétablir cette séance</button></div>` :
-      `<div class="row" style="margin-top:14px"><button class="primary" id="go2">Démarrer cette séance</button><button id="mv2">Reporter</button><button class="danger" id="sk2">Retirer</button><button class="ghost" id="cp2">Enregistrer comme modèle</button></div><small>Reporter : la séance passe au jour d'entraînement suivant et le plan glisse d'un cran. Retirer : la séance est supprimée du plan.</small>`);
+      `${decorHtml()}<div class="row" style="margin-top:14px"><button class="primary" id="go2">Démarrer cette séance</button><button id="mv2">Reporter</button><button class="danger" id="sk2">Retirer</button><button class="ghost" id="cp2">Enregistrer comme modèle</button></div><small>Reporter : la séance passe au jour d'entraînement suivant et le plan glisse d'un cran. Retirer : la séance est supprimée du plan.</small>`);
     const set = v => { if (v) ov[pd.date] = v; else delete ov[pd.date]; save(); closeModal(); RENDER.plan(); toast(v === 'skip' ? 'Séance retirée' : v ? 'Séance reportée' : 'Séance rétablie'); };
-    if (ov[pd.date]) $('#rest').onclick = () => set(null);
+    bindDecor(); if (ov[pd.date]) $('#rest').onclick = () => set(null);
     else { $('#go2').onclick = () => { closeModal(); startFromPlan(pd); }; $('#mv2').onclick = () => set('postpone'); $('#cp2').onclick = () => { saveAsCustom(s); closeModal(); }; $('#sk2').onclick = () => set('skip'); }
   });
   $('#ics').onclick = exportIcs;
@@ -663,12 +663,14 @@ const sayNum = x => String(x).replace('.', ' virgule ');
 const L = {on:false};
 function startFromPlan(pd){ newLive(genSession(pd), pd.date); }
 function newLive(sess, planDate){
+  if (!sess.gpx && S.decor && WALKS) { const w = WALKS.find(x => x.walk === S.decor); // séance au temps : la balade sert de décor, vitesses et pentes de la séance inchangées
+    if (w) sess = {...sess, decor:{walk:w.walk, name:w.name, km:w.km, from:((S.walks || {})[w.walk] || {}).at || 0}}; }
   Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, kcal:0, hrs:[], hrLine:[], track:[], ann10:0, lastBeep:null, elev:0, gT0:null, gtrack:[], gLastKm:0, d0:null, locked:false, outHi:0, outLo:0, testHrs:[], offV:0, offI:0, manualV:null, manualI:null, alertAt:0, outAt:0, workV:[], startedAt:new Date().toISOString()});
   location.hash = 'live'; if (location.hash === '#live') RENDER.live();
 }
 function loadLive(){ try { return JSON.parse(localStorage.getItem(LIVEKEY)); } catch(e) { return null; } }
 function saveLive(){ try { localStorage.setItem(LIVEKEY, JSON.stringify({...L, running:false})); } catch(e) {} }
-function leaveLive(){ LMAP = null; const f = $('#gmap iframe'); if (f) f.remove(); }
+function leaveLive(){ LMAP = null; if (!L.on) radioStop(); const f = $('#gmap iframe'); if (f) f.remove(); }
 function clearLive(){ try { localStorage.removeItem(LIVEKEY); } catch(e) {} }
 function resumeLive(x){ Object.assign(L, x, {on:true, running:false}); location.hash = 'live'; RENDER.live(); }
 const step = () => L.sess.steps[L.idx];
@@ -754,6 +756,7 @@ async function finish(){
   L.running = false; L.done = true; clearInterval(tick); keepAwake(false);
   if (BT.cp && S.settings.autoCtl) await ftms.stop();
   beep(880, 250, 3); say(`Séance terminée. Bravo ! ${r1(L.dist)} kilomètres et ${Math.round(L.kcal)} kilocalories.`);
+  if (L.sess.decor) { S.walks = S.walks || {}; const w = S.walks[L.sess.decor.walk] = S.walks[L.sess.decor.walk] || {}; w.at = r1x(walkKm()); save(); } radioStop();
   saveLive(); feedback();
 }
 function feedback(){
@@ -802,20 +805,19 @@ RENDER.live = () => {
     document.body.classList.remove('locked');
     const np = nextPlanned(), routes = S.routes || [];
     $('#v-live').innerHTML = `<h1>Séance</h1><p class="mute">Lancez la séance du jour, une séance libre ou un parcours GPX.</p>
-      <div class="card">${np ? `<h3>Prochaine séance prévue : ${esc(genSession(np).title)}</h3><p class="mute">${esc(fdate(np.date))}</p><button class="primary" id="lgo">Démarrer</button>` : ''}</div>
+      <div class="card">${np ? `<h3>Prochaine séance prévue : ${esc(genSession(np).title)}</h3><p class="mute">${esc(fdate(np.date))}</p>${decorHtml()}<button class="primary" id="lgo">Démarrer</button>` : ''}</div>
       ${customHtml()}
-      <div class="card"><h3>Balades 3D</h3><p class="mute">Marchez dans Paris, New York ou face au Cervin. La vue avance à la vitesse du tapis, qui s'incline dans les montées (les descentes passent à 0 %).</p>
-        <div id="walklist" class="walks"></div><div id="walkcfg"></div></div>
+      <div class="card"><h3>Balades 3D</h3><p class="mute">Marchez dans 22 lieux du monde. La vue avance à la vitesse du tapis.</p><div class="row"><a class="btn" href="#balades">Choisir une balade</a></div></div>
       <div class="card"><h3>Parcours GPX</h3><p class="mute">Importez la trace d'une rando ou d'une course : le tapis reproduit ses montées (les descentes passent à 0 %), avec la carte et le dénivelé pendant la séance.</p>
         <label class="btn" style="display:inline-flex;align-items:center;margin:8px 0;color:var(--ink)">Importer un fichier .gpx<input type="file" id="gpxf" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden></label>
         <div id="gpxlist">${routes.map((r,k) => `<div class="spread" style="padding:8px 0;border-top:1px solid var(--line)"><span><b>${esc(r.name)}</b><br><small>${r.km} km · D+ ${r.dplus} m${r.best ? ' · record ' + fmin(r.best.time) : ''}</small></span><span class="row"><button data-gr="${k}">Choisir</button><button class="ghost" data-gd="${k}" aria-label="Supprimer" style="padding:6px 12px">×</button></span></div>`).join('')}</div>
         <div id="gpxcfg"></div></div>
       <div class="card"><h3>Séance libre</h3><div class="fields"><div><label for="fv">Vitesse (km/h)</label><input id="fv" type="number" step="0.1" value="${S.refs.walk}"></div><div><label for="fi">Pente (%)</label><input id="fi" type="number" value="2"></div><div><label for="fd">Durée (min)</label><input id="fd" type="number" value="30"></div></div>
-      <div class="row" style="margin-top:12px"><button id="lfree">Démarrer la séance libre</button></div></div>
+      ${np ? '' : decorHtml()}<div class="row" style="margin-top:12px"><button id="lfree">Démarrer la séance libre</button></div></div>
       <div class="card"><h3>Connexions</h3><p class="mute">Allumez le tapis, fermez l'appli Merach, puis touchez « Tapis » en haut. Pour la Galaxy Watch, lancez Heart for Bluetooth sur la montre puis touchez « Cardio ».</p>
       <div class="row"><button id="lct">Connecter le tapis</button><button id="lch">Connecter le cardio</button></div></div>`;
     if (np) $('#lgo').onclick = () => startFromPlan(np);
-    $('#lct').onclick = () => connectTread(); $('#lch').onclick = connectHr; bindCustom(); walkList();
+    $('#lct').onclick = () => connectTread(); $('#lch').onclick = connectHr; bindCustom(); bindDecor();
     $('#gpxf').onchange = async e => { const f = e.target.files[0]; if (!f) return;
       try { const r = parseGpx(await f.text(), f.name.replace(/\.gpx$/i,'')); S.routes = [r, ...(S.routes||[])].slice(0, 8); save(); RENDER.live(); gpxConfig(0); }
       catch(err) { toast(err.message || 'Fichier GPX illisible'); } };
@@ -825,10 +827,10 @@ RENDER.live = () => {
       newLive({date:today(), role:'libre', title:'Séance libre', desc:'', total:d*60, steps:[{d:180, v:4.8, i:1, z:1, label:'Échauffement'}, {d:Math.max(60,(d-5)*60), v, i, z:2, label:'Séance libre', work:true}, {d:120, v:4.5, i:0, z:1, label:'Retour au calme'}]}, null); };
     return;
   }
-  const G = L.sess.gpx;
-  $('#v-live').innerHTML = G ? gpxLiveHtml() : `<div class="live fit ${G ? 'has-gpx' : ''}" id="lfit">
+  const G = L.sess.gpx, W3 = !G && L.sess.decor && !S.settings.walkMap && hasWebGL();
+  $('#v-live').innerHTML = G || W3 ? gpxLiveHtml() : `<div class="live fit ${G ? 'has-gpx' : ''}" id="lfit">
     <div class="now" id="lnow">
-      <div class="spread nowtop"><span class="kicker" id="lstepn"></span><span class="row" style="gap:6px;flex-wrap:nowrap"><button class="ghost tiny" id="llock" aria-label="Verrouiller l'écran"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" class="ico"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button><button class="ghost tiny" id="lsteplist">Étapes</button></span></div>
+      <div class="spread nowtop"><span class="kicker" id="lstepn"></span><span class="row" style="gap:6px;flex-wrap:nowrap"><button class="ghost tiny" id="llock" aria-label="Verrouiller l'écran"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" class="ico"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button>${L.sess.decor ? '<button class="ghost tiny" id="gwalk">Balade</button>' : ''}<button class="ghost tiny" id="lsteplist">Étapes</button></span></div>
       <h2 id="llabel"></h2>
       <small id="lnext" class="mute" style="text-align:center;display:block"></small>
       <div class="ringwrap">
@@ -876,11 +878,11 @@ RENDER.live = () => {
   $('#lskip').onclick = () => nextStep(true);
   $('#lmic').onclick = () => VC.on ? voiceStop() : voiceStart(); renderMic();
   $('#lsteplist').onclick = () => { showSteps(L.sess); $('#sheet').insertAdjacentHTML('beforeend', '<div class="row" style="margin-top:12px"><button id="vh2">Commandes vocales</button></div>'); $('#vh2').onclick = voiceHelp; };
-  $('#lstop').onclick = () => { if (L.elapsed < 60) { L.on = false; clearLive(); clearInterval(tick); location.hash = 'today'; return; } finish(); };
-  if (!G){ $('#lm30').onclick = () => shiftStep(-30); $('#lp30').onclick = () => shiftStep(30); }
+  $('#lstop').onclick = () => { if (L.elapsed < 60) { L.on = false; radioStop(); clearLive(); clearInterval(tick); location.hash = 'today'; return; } finish(); };
+  if (!G && !W3){ $('#lm30').onclick = () => shiftStep(-30); $('#lp30').onclick = () => shiftStep(30); }
   $('#v-live').querySelector('.adj').onclick = e => { const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a; adjust(a==='v+'?.5:a==='v-'?-.5:0, a==='i+'?1:a==='i-'?-1:0); };
   fitLive();
-  if (G) { LMAP = null; gpxMap3(); }
+  if (G || W3) { LMAP = null; gpxMap3(); } else if (L.sess.decor) bindWalkTool();
   const hc = $('#hrc'); if (hc) new ResizeObserver(() => drawHrChart()).observe(hc);
   drawLive(true);
 };
@@ -992,7 +994,7 @@ function drawLive(full){
   $('#md').textContent = r1(L.dist).toFixed(1); $('#mk').textContent = `${Math.round(L.kcal)} kcal`;
   $('#lplay').textContent = L.running ? 'Pause' : (L.elapsed ? 'Reprendre' : 'Démarrer'); if ($('#lkplay')) $('#lkplay').textContent = $('#lplay').textContent;
   if (full || L.elapsed % 2 === 0) drawHrChart();
-  if (L.sess.gpx) gpxProgress();
+  if (L.sess.gpx) gpxProgress(); else if (LMAP && LMAP.walk) { walkSend(walkKm()); if ($('#gpos')) $('#gpos').textContent = `${r1(walkKm())} km sur ${r1(L.sess.decor.km)}`; }
   if (full && $('#lsteps')){
     let t = 0;
     $('#lsteps').innerHTML = L.sess.steps.map((x, k) => { const r = `<li style="${k<L.idx?'opacity:.45':''}${k===L.idx?';color:var(--accent);font-weight:700':''}"><span>${x.endKm != null ? r1(x.startKm)+' km' : fmin(t)} · ${esc(x.label)}</span><span>${x.v} km/h · ${x.i} %</span></li>`; t += x.d; return r; }).join('');
@@ -1079,12 +1081,12 @@ function gpxConfig(k, box = '#gpxcfg'){ // k : rang dans S.routes, ou balade 3D
   $(box).innerHTML = `<div class="note"><b>${esc(r.name)}</b> · ${r1(r.km)} km · D+ ${r.dplus} m</div>
     <div class="fields"><div><label for="gv">Vitesse (km/h)</label><input id="gv" type="number" step="0.1" value="${r.walk ? 4.2 : S.refs.walk}"></div>
     <div><label for="gs">Intensité des pentes</label><select id="gs"><option value="1">100 % (réelles)</option><option value="0.75">75 %</option><option value="0.5">50 %</option><option value="1.5">150 %</option></select></div></div>
-    <div class="days" style="margin-top:10px"><label><input type="checkbox" id="gslow" checked>Ralentir dans les montées</label><label><input type="checkbox" id="gwarm" checked>${r.walk ? '400 premiers mètres en douceur' : "5 min d'échauffement"}</label></div>
+    <div class="days" style="margin-top:10px"><label><input type="checkbox" id="gslow" checked>Ralentir dans les montées</label><label><input type="checkbox" id="gwarm" checked>${r.walk ? '400 premiers mètres en douceur' : "5 min d'échauffement"}</label></div>${r.walk ? lumHtml() : ''}
     <svg class="chart" id="gprev" style="height:130px;margin-top:10px"></svg>
     <div class="row" style="margin-top:12px"><button class="primary" id="ggo">Démarrer ${r.walk ? 'cette balade' : 'ce parcours'}</button></div>`;
   const prev = () => { const s = gpxSession(r, opts()); drawEle($('#gprev'), r, 0, s); };
   const opts = () => ({v:+$('#gv').value || (r.walk ? 4.2 : S.refs.walk), scale:+$('#gs').value || 1, slow:$('#gslow').checked, warm:$('#gwarm').checked});
-  ['gv','gs','gslow','gwarm'].forEach(id => $('#'+id).onchange = prev); prev();
+  ['gv','gs','gslow','gwarm'].forEach(id => $('#'+id).onchange = prev); prev(); if (r.walk) bindLum();
   $('#ggo').onclick = () => { const s = gpxSession(r, opts()); newLive(s, null); };
   $(box).scrollIntoView({behavior:'smooth', block:'start'});
 }
@@ -1175,7 +1177,7 @@ function gpxLiveHtml(){
         <svg viewBox="0 0 120 70" class="slope mslope" aria-hidden="true"><line x1="6" y1="62" x2="114" y2="62" class="sl-ground"/><g id="sdeck"><rect x="10" y="52" width="100" height="10" rx="5" class="sl-deck"/><circle cx="96" cy="46" r="5" class="sl-man"/></g></svg></div><small class="tgt" id="mit"></small></div>
     </div>
     <div class="gtools">
-      ${L.sess.gpx.walk ? `<button id="gwalk">${S.settings.walkMap ? 'Balade' : 'Carte'}</button>` : ''}
+      ${wk() ? `<button id="gwalk">${!L.sess.gpx ? 'Classique' : S.settings.walkMap ? 'Balade' : 'Carte'}</button><button id="gvue">Vue</button><button id="gson">Son</button>` : ''}
       <button id="g3d" aria-label="Basculer 2D ou 3D">3D</button>
       <button id="gbase" aria-label="Fond de carte"><svg viewBox="0 0 24 24" width="20" height="20" class="ico" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5M3 17l9 5 9-5"/></svg></button>
       <div class="grel" id="grel"><button id="grm" aria-label="Moins de relief">−</button><span id="grv"></span><button id="grp" aria-label="Plus de relief">+</button><small>relief</small></div>
@@ -1191,7 +1193,7 @@ function gpxLiveHtml(){
       <small id="gpos" class="gpos"></small>
     </div>
     <p class="gtxt" id="gtxt" role="status" hidden></p>
-    <div class="gprof"><svg class="chart" id="gele"></svg></div>
+    <div class="gprof">${L.sess.gpx ? '<svg class="chart" id="gele"></svg>' : `<svg class="sprof" id="sprof" viewBox="0 0 300 56" preserveAspectRatio="none" aria-hidden="true">${ringBg()}</svg>`}</div>
     <small id="vheard" aria-live="polite"></small>
     <div class="lbar">
       <div class="adj"><button data-a="v-">− 0,5<small>km/h</small></button><button data-a="v+">+ 0,5<small>km/h</small></button><button data-a="i-">− 1<small>% pente</small></button><button data-a="i+">+ 1<small>% pente</small></button></div>
@@ -1220,7 +1222,7 @@ function loadMaplibre(){
 function hasWebGL(){ try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch(e) { return false; } }
 const GS = () => (S.settings.map = Object.assign({base:'ignplan', mode:'3d', relief:1.5}, S.settings.map || {}));
 async function gpxMap3(){
-  const g = L.sess.gpx, box = $('#gmap'); if (!box) return;
+  const g = L.sess.gpx || L.sess.decor, box = $('#gmap'); if (!box) return;
   if (g.walk) { bindWalkTool(); if (!S.settings.walkMap && hasWebGL()) return walkOpen(g, box); }
   if (!hasWebGL()) { $('.gtools').hidden = true; return gpxMap(); }
   let ml; try { ml = await loadMaplibre(); } catch(e) { $('.gtools').hidden = true; return gpxMap(); }
@@ -1304,33 +1306,104 @@ async function loadWalks(){ // liste des balades : [lat, lon, altitude, km] comm
   if (!WALKS) WALKS = (await (await fetch('balades/parcours.json')).json()).map(w => ({...w, id:'balade-' + w.id, walk:w.id}));
   return WALKS;
 }
+/* écran Balades : filtre par famille, carte de chaque balade, réglages avant le départ */
+const WFAM = {villes:'Villes du monde', ny:'New York', nature:'Paysages', reves:'Mondes imaginaires'};
+let wfam = '';
+RENDER.balades = () => {
+  $('#v-balades').innerHTML = `<h1>Balades 3D</h1><p class="mute">La vue avance à la vitesse du tapis, qui s'incline dans les montées (les descentes passent à 0 %). Vous pouvez aussi choisir une balade comme décor d'une séance du plan.</p>
+    <div id="walkcfg"></div><div class="days" id="wfam" style="margin:10px 0"></div><div id="walklist" class="walks"></div>`;
+  walkList();
+};
 async function walkList(){
-  const el = $('#walklist'); if (!el) return;
   try { const ws = await loadWalks(); if (!$('#walklist')) return;
-    el.innerHTML = ws.map((w, k) => { const b = ((S.walks || {})[w.walk] || {}).best;
-      return `<button class="walk" data-w="${k}"><img src="balades/${w.walk}.jpg" alt="" loading="lazy"><b>${esc(w.name)}</b><small>${r1(w.km)} km · D+ ${w.dplus} m${b ? ' · record ' + fmin(b.time) : ''}<br>${esc(w.desc)}</small></button>`; }).join('');
-    el.querySelectorAll('[data-w]').forEach(b => b.onclick = () => gpxConfig(ws[+b.dataset.w], '#walkcfg'));
-  } catch(e) { el.innerHTML = '<p class="mute">Les balades n\'ont pas pu se charger. Vérifiez la connexion.</p>'; }
+    const fam = [...new Set(ws.map(w => w.fam))]; if (wfam && !fam.includes(wfam)) wfam = '';
+    $('#wfam').innerHTML = ['', ...fam].map(f => `<button data-f="${f}" class="${f === wfam ? 'primary' : ''}" aria-pressed="${f === wfam}">${f ? WFAM[f] || f : 'Toutes'} (${f ? ws.filter(w => w.fam === f).length : ws.length})</button>`).join('');
+    $('#wfam').querySelectorAll('button').forEach(x => x.onclick = () => { wfam = x.dataset.f; walkList(); });
+    $('#walklist').innerHTML = ws.map((w, k) => { if (wfam && w.fam !== wfam) return ''; const s = (S.walks || {})[w.walk] || {}, n = (s.lieux || []).length;
+      return `<button class="walk" data-w="${k}"><img src="balades/${w.walk}.jpg" alt="" loading="lazy"><b>${esc(w.name)}</b><small>${r1(w.km)} km · D+ ${w.dplus} m${s.best ? ' · record ' + fmin(s.best.time) : ''}${n ? ` · ${n} lieu${n > 1 ? 'x' : ''} sur ${w.lieux.length}` : ''}<br>${esc(w.desc)}</small></button>`; }).join('');
+    $('#walklist').querySelectorAll('[data-w]').forEach(x => x.onclick = () => { gpxConfig(ws[+x.dataset.w], '#walkcfg'); });
+  } catch(e) { if ($('#walklist')) $('#walklist').innerHTML = '<p class="mute">Les balades n\'ont pas pu se charger. Vérifiez la connexion.</p>'; }
 }
-function walkOpen(g, box){
-  document.querySelectorAll('.gtools > :not(#gwalk)').forEach(e => e.hidden = true);
-  box.innerHTML = `<iframe title="Balade : ${esc(g.name)}" src="balades/index.html#tapis=${encodeURIComponent(g.walk)}" allow="autoplay"></iframe>`;
-  LMAP = {walk:g.walk, f:box.firstChild, ready:false, son:null};
+/* décor d'une séance au temps (plan, séance libre, mes séances) */
+function decorHtml(){ return `<div class="decor" style="margin-top:12px"><label>Balade en décor</label><select class="dsel" aria-label="Balade en décor"><option value="">Aucune</option>${(WALKS || []).map(w => `<option value="${w.walk}" ${S.decor === w.walk ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select><small class="mute">La séance garde ses vitesses et ses pentes ; la vue suit la distance et reprend où vous en étiez.</small></div>`; }
+function bindDecor(){ const f = () => document.querySelectorAll('.dsel').forEach(s => { s.onchange = () => { S.decor = s.value; if (s.value) S.settings.walkMap = false; save(); document.querySelectorAll('.dsel').forEach(o => o.value = s.value); }; });
+  f(); if (!WALKS) loadWalks().then(() => { document.querySelectorAll('.decor').forEach(d => d.outerHTML = decorHtml()); f(); }).catch(() => {}); }
+const wk = () => (L.sess.gpx && L.sess.gpx.walk) || (L.sess.decor && L.sess.decor.walk);
+const walkKm = () => L.sess.gpx ? gpxKm() : (L.sess.decor.from + L.dist) % L.sess.decor.km;
+/* réglages des balades : lumière, météo, sons, radio */
+const WS = () => (S.settings.balade = Object.assign({lum:'jour', meteo:false, bruit:true, mus:true, radio:'', rvol:60, photo:true, vue:'yeux'}, S.settings.balade || {}));
+// météo réelle du lieu (Open-Meteo, sans compte) ; sans réponse en 3 s, temps dégagé
+async function meteoLieu(w){
+  try { const p = w.pts[0], c = new AbortController(), t = setTimeout(() => c.abort(), 3000);
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p[0].toFixed(2)}&longitude=${p[1].toFixed(2)}&current=weather_code,temperature_2m,precipitation`, {signal:c.signal}); clearTimeout(t);
+    const q = (await r.json()).current, k = q.weather_code; return {t:Math.round(q.temperature_2m), m: [71,73,75,77,85,86].includes(k) ? 'neige' : (k >= 51 && k <= 67) || k >= 80 ? 'pluie' : 'clair', nuage: k === 3, brume: k === 45 || k === 48}; }
+  catch(e) { return null; }
 }
+const MTXT = {neige:'neige', pluie:'pluie', clair:'temps sec'};
+async function walkOpen(g, box){
+  document.querySelectorAll('.gtools > :not(#gwalk):not(#gvue):not(#gson)').forEach(e => e.hidden = true);
+  const o = WS(), lm = LMAP = {walk:g.walk, f:null, ready:false, son:null, mus:null}; let met = 'clair';
+  if (o.meteo) { const w = (await loadWalks().catch(() => [])).find(x => x.walk === g.walk), m = w && await meteoLieu(w); if (LMAP !== lm || !$('#gmap')) return;
+    if (m) { met = m.m; gtxt(`Sur place : ${m.t} °C, ${m.brume ? 'brouillard' : m.nuage ? 'couvert' : MTXT[m.m]}.`); } else gtxt('Météo indisponible : temps dégagé.'); }
+  const q = {tapis:g.walk, amb: o.lum === 'jour' && met === 'clair' ? 'jour' : 'lieu', met, jour: o.lum === 'avance' ? 'quatre' : 'non', vue:o.vue, photo: o.photo ? 1 : 0};
+  if (o.lum === 'jour' && met !== 'clair') q.amb = met;
+  box.innerHTML = `<iframe title="Balade : ${esc(g.name)}" src="balades/index.html#${Object.entries(q).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&')}" allow="autoplay"></iframe>`; lm.f = box.firstChild;
+}
+function gtxt(x){ const t = $('#gtxt'); if (t) { t.textContent = x; t.hidden = false; clearTimeout(t.k); t.k = setTimeout(() => t.hidden = true, 9000); } }
 /* une fois par seconde : part du parcours faite et vitesse mesurée ; la vue avance seule entre deux envois */
 function walkSend(km){
-  if (!LMAP.ready || !LMAP.f.contentWindow) return;
-  const m = {tapis: km/L.sess.gpx.km, v: L.running ? curV() : 0, on: L.running}, son = L.running && S.settings.walkSound !== false;
-  if (son !== LMAP.son) m.son = LMAP.son = son;
+  if (!LMAP.ready || !LMAP.f || !LMAP.f.contentWindow) return;
+  const o = WS(), m = {tapis: km/(L.sess.gpx || L.sess.decor).km, v: L.running ? curV() : 0, on: L.running}, son = L.running && o.bruit, mus = L.running && o.mus && !RAD.id;
+  if (son !== LMAP.son) m.son = LMAP.son = son; if (mus !== LMAP.mus) m.mus = LMAP.mus = mus;
   LMAP.f.contentWindow.postMessage(m, location.origin);
 }
 function walkFallback(){ if (!LMAP || !LMAP.walk) return; toast('Vue 3D indisponible : carte affichée'); S.settings.walkMap = true; save(); RENDER.live(); }
-function bindWalkTool(){ const b = $('#gwalk'); if (b) b.onclick = () => { S.settings.walkMap = !S.settings.walkMap; save(); leaveLive(); RENDER.live(); }; }
+function bindWalkTool(){ const b = $('#gwalk'); if (b) b.onclick = () => { S.settings.walkMap = !S.settings.walkMap; save(); leaveLive(); RENDER.live(); };
+  if ($('#gson')) $('#gson').onclick = walkSheet;
+  if ($('#gvue')) $('#gvue').onclick = () => { const o = WS(); if (!LMAP || !LMAP.f) return; o.vue = WVUES[(WVUES.findIndex(v => v[0] === o.vue) + 1) % WVUES.length][0]; save(); LMAP.f.contentWindow.postMessage({tapis:null, vue:o.vue}, location.origin); toast(WVUES.find(v => v[0] === o.vue)[1]); }; }
+const WVUES = [['yeux','À hauteur des yeux'],['epaule','Par-dessus l\'épaule'],['face','De face'],['ras','Au ras du sol'],['drone','Drone suiveur'],['zenith','À la verticale'],['orbite','Tour du monument'],['auto','Réalisation automatique']];
+function walkSheet(){ const o = WS(), id = wk(), L_ = RADIOS.slice().sort((a, b) => b[4].includes(id) - a[4].includes(id));
+  modal(`<div class="spread"><h2 style="margin:0">Son et lumière</h2><button class="ghost" data-close>Fermer</button></div>
+   <div class="days" style="margin-top:10px"><label><input type="checkbox" id="wsb" ${o.bruit ? 'checked' : ''}>Bruits du lieu</label><label><input type="checkbox" id="wsm" ${o.mus ? 'checked' : ''}>Musique du lieu</label></div>
+   <label for="wsr">Radio en direct</label><select id="wsr"><option value="">Aucune</option>${L_.map(r => `<option value="${r[0]}" ${RAD.id === r[0] ? 'selected' : ''}>${esc(r[1])}, ${esc(r[2])}${r[4].includes(id) ? ' (de ce lieu)' : ''}</option>`).join('')}</select>
+   <label for="wsv">Volume de la radio</label><input type="range" id="wsv" min="5" max="100" step="5" value="${o.rvol}"><p id="wsi" class="mute" role="status">${RAD.id ? 'Radio en cours.' : 'La radio coupe la musique du lieu.'}</p>${lumHtml()}<small class="mute">La lumière et la météo s'appliquent au prochain départ.</small>`);
+  $('#wsb').onchange = e => { o.bruit = e.target.checked; save(); }; $('#wsm').onchange = e => { o.mus = e.target.checked; save(); };
+  $('#wsr').onchange = e => { o.radio = e.target.value; save(); radio(o.radio); }; $('#wsv').oninput = e => { o.rvol = +e.target.value; if (RAD.a) RAD.a.volume = o.rvol/100; save(); }; bindLum(); }
+const lumHtml = () => { const o = WS(); return `<div class="fields" style="margin-top:10px"><div><label for="wlu">Lumière</label><select id="wlu">${[['jour','Plein jour'],['lieu','Heure réelle du lieu'],['avance','Le jour avance (4 h par heure)']].map(x => `<option value="${x[0]}" ${o.lum === x[0] ? 'selected' : ''}>${x[1]}</option>`).join('')}</select></div></div>
+  <div class="days" style="margin-top:10px"><label><input type="checkbox" id="wme" ${o.meteo ? 'checked' : ''}>Météo réelle du lieu</label><label><input type="checkbox" id="wph" ${o.photo ? 'checked' : ''}>Photo des lieux</label></div>`; };
+function bindLum(){ const o = WS(); $('#wlu').onchange = e => { o.lum = e.target.value; save(); }; $('#wme').onchange = e => { o.meteo = e.target.checked; save(); }; $('#wph').onchange = e => { o.photo = e.target.checked; save(); }; }
+/* radios en direct : adresses du flux essayées dans l'ordre, puis annuaire public radio-browser.info */
+const RADIOS = [
+  ['paradise','Radio Paradise','rock et musiques du monde, sans publicité',['https://stream.radioparadise.com/mp3-192','https://stream.radioparadise.com/aac-320'],['sf','yosemite','sedona','canyon','vegas'],'https://radioparadise.com'],
+  ['fip','FIP','Paris, éclectique',['https://icecast.radiofrance.fr/fip-midfi.mp3','https://icecast.radiofrance.fr/fip-hifi.aac'],['paris','sanary','cervin'],'https://www.radiofrance.fr/fip'],
+  ['wqxr','WQXR','New York, classique',['https://stream.wqxr.org/wqxr.aac','https://stream.wqxr.org/wqxr'],['village','brooklyn','highline','park','downtown','midtown','harlem'],'https://www.wqxr.org'],
+  ['soma','SomaFM Groove Salad','San Francisco, ambiance',['https://ice1.somafm.com/groovesalad-128-mp3','https://ice2.somafm.com/groovesalad-128-mp3'],['sf'],'https://somafm.com'],
+  ['abc','ABC Jazz','Sydney, jazz',['https://mediaserviceslive.akamaized.net/hls/live/2038319/abcjazz/masterhq.m3u8','https://streaming.abc-cdn.net.au/audio/hls/abcjazz.m3u8'],['sydney'],'https://www.abc.net.au/jazz'],
+  ['wdna','WDNA','Miami, jazz et musiques latines',['https://us9.streamingpulse.com/ssl/WDNA'],['miami','rio'],'https://wdna.org'],
+  ['p8','DR P8 Jazz','Copenhague, jazz',['https://drliveradio1.akamaized.net/hls/live/2097651/p8jazz/playlist-320000.m3u8'],['cph'],'https://www.dr.dk/lyd/p8jazz'],
+  ['rai','Rai Radio 3','Italie, culture et classique',['https://icestreaming.rai.it/3.mp3'],['rome','venise','terre'],'https://www.raiplaysound.it/radio3'],
+  ['ruv','RÚV Rás 1','Islande, culture et musique',['https://ruv-radio-live.akamaized.net/streymi/ras1/ras1.m3u8'],['islande'],'https://www.ruv.is'],
+  ['nrk','NRK Jazz','Norvège, jazz',['https://lyd.nrk.no/nrk_radio_jazz_mp3_h','https://lyd.nrk.no/nrk_radio_jazz_mp3_m'],['fjord'],'https://radio.nrk.no']];
+const RAD = {id:'', a:null, h:null, n:0};
+const rdit = x => { if ($('#wsi')) $('#wsi').textContent = x; else toast(x); };
+function radioStop(){ RAD.n++; if (RAD.h) { RAD.h.destroy(); RAD.h = null; } if (RAD.a) { RAD.a.pause(); RAD.a.removeAttribute('src'); RAD.a.load(); } RAD.id = ''; }
+function flux(u){ // joue une adresse ; se termine quand le son arrive, échoue après 9 s
+  const a = RAD.a; return new Promise((ok, ko) => { const t = setTimeout(() => fin(ko), 9000), fin = f => { clearTimeout(t); a.onplaying = a.onerror = null; f(); };
+    a.onplaying = () => fin(ok); a.onerror = () => fin(ko); const go = () => a.play().catch(e => { if (e.name !== 'AbortError') fin(ko); });
+    if (/\.m3u8/.test(u) && !a.canPlayType('application/vnd.apple.mpegurl')) loadScript('lib/hls.light.min.js').then(() => { if (!window.Hls || !Hls.isSupported()) return fin(ko); RAD.h = new Hls(); RAD.h.on(Hls.Events.ERROR, (e, d) => d.fatal && fin(ko)); RAD.h.loadSource(u); RAD.h.attachMedia(a); go(); }, () => fin(ko));
+    else { a.src = u; go(); } }); }
+const loadScript = src => new Promise((ok, ko) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = ko; document.head.appendChild(s); });
+async function radio(id){ radioStop(); if (!id) { rdit('Radio arrêtée.'); return; } const r = RADIOS.find(x => x[0] === id), n = RAD.n; RAD.id = id; RAD.a = RAD.a || new Audio(); RAD.a.volume = WS().rvol/100; rdit(`Connexion à ${r[1]}…`);
+  const essai = async u => { if (RAD.h) { RAD.h.destroy(); RAD.h = null; } await flux(u); };
+  for (const u of r[3]) { try { await essai(u); if (n === RAD.n) rdit(`${r[1]} en direct.`); return; } catch(e) { if (n !== RAD.n) return; } }
+  try { const q = await (await fetch(`https://all.api.radio-browser.info/json/stations/search?name=${encodeURIComponent(r[1])}&hidebroken=true&is_https=true&order=votes&reverse=true&limit=3`)).json(); for (const s of q) { if (n !== RAD.n) return; try { await essai(s.url_resolved); if (n === RAD.n) rdit(`${r[1]} en direct.`); return; } catch(e) {} } } catch(e) {}
+  if (n === RAD.n) { radioStop(); rdit(`${r[1]} ne répond pas. Essayez une autre radio.`); } }
 addEventListener('message', e => {
   const d = e.data; if (e.origin !== location.origin || !d || !d.balade || !LMAP || !LMAP.walk || e.source !== LMAP.f.contentWindow) return;
-  if (d.pret) { LMAP.ready = true; walkSend(gpxKm()); }
+  if (d.pret) { LMAP.ready = true; LMAP.son = LMAP.mus = null; walkSend(walkKm()); }
+  if (d.lieu != null && L.running) { S.walks = S.walks || {}; const w = S.walks[LMAP.walk] = S.walks[LMAP.walk] || {}, l = w.lieux = w.lieux || []; if (!l.includes(d.lieu)) { l.push(d.lieu); save(); } }
   if (d.echec) walkFallback();
-  if (d.texte && L.running) { say(d.texte); const t = $('#gtxt'); if (t) { t.textContent = d.texte; t.hidden = false; clearTimeout(t.k); t.k = setTimeout(() => t.hidden = true, 9000); } }
+  if (d.texte && L.running) { say(d.texte); gtxt(d.texte); }
 });
 
 /* ---------- fantôme GPX ---------- */

@@ -69,24 +69,35 @@ function lumiere(m,n){const h=Math.max(-14,Math.min(75,m.ha));let i=1;while(HAUT
   if(n==='pluie'||n==='neige'){const N=r.nui,P=AMBS[n],v=melange(P,AMBS.nuit,N);Object.assign(r,v,{az:r.az,ha:r.ha,solI:0,plu:P.plu||0,nei:P.nei||0,mou:P.mou||0,cl:3,bri:P.bri,nui:Math.max(P.nui,N),ciel:P.ciel.map((c,j)=>c*(1-N)+[.07,.08,.10][j]*N)})}return r}
 export function ambiance(n,sais='automne',lieu={},mo=null){Object.assign(AMB,JOUR,{y0:20,bas:1,vrai:null},mo?lumiere(mo,n):AMBS[n]||{},{sais,n});if(lieu.nord&&!mo)AMB.az=(540-AMB.az)%360;if(lieu.air){AMB.bri*=lieu.air*(AMB.plu||AMB.nei?6:1);AMB.y0=lieu.y0||0}if(lieu.tons?.[n]&&!mo)Object.assign(AMB,lieu.tons[n]);AMB.lib=!!lieu.nat;const a=AMB.az*D,h=AMB.ha*D;SOL.set(Math.sin(a)*Math.cos(h),Math.sin(h),-Math.cos(a)*Math.cos(h));{const[az,ha]=AMB.vrai||[AMB.az,AMB.ha];SOLV.set(Math.sin(az*D)*Math.cos(ha*D),Math.sin(ha*D),-Math.cos(az*D)*Math.cos(ha*D))}BR.set(AMB.brume);uVille.uNuit.value=AMB.nui;uVille.uNeige.value=AMB.nei;uVille.uMouille.value=AMB.mou;uVille.uCielT.value.set(...AMB.ciel);uVille.uFeu.value=sais==='automne'?1:sais==='hiver'?.35:0}
 ambiance('jour');
-export function ombrer(vol,bo){const p=Math.max(3,Math.ceil(Math.sqrt((bo[2]-bo[0]+1120)*(bo[3]-bo[1]+1120))/1700*2)/2),X=bo[0]-560,Z=bo[1]-560,W=Math.ceil((bo[2]-bo[0]+1120)/p),H=Math.ceil((bo[3]-bo[1]+1120)/p),h=new Float32Array(W*H),sol=new Float32Array(W*H);
+let DOM=null;
+export function ombrer(vol,bo,mer=null){const p=Math.max(3,Math.ceil(Math.sqrt((bo[2]-bo[0]+1120)*(bo[3]-bo[1]+1120))/1700*2)/2),X=bo[0]-560,Z=bo[1]-560,W=Math.ceil((bo[2]-bo[0]+1120)/p),H=Math.ceil((bo[3]-bo[1]+1120)/p),h=new Float32Array(W*H),sol=new Float32Array(W*H);
   for(let j=0;j<H;j++)for(let i=0;i<W;i++)sol[j*W+i]=h[j*W+i]=terrain(X+(i+.5)*p,Z+(j+.5)*p);
   for(const{r,top}of vol){let z0=1e9,z1=-1e9;for(let k=1;k<r.length;k+=2){if(r[k]<z0)z0=r[k];if(r[k]>z1)z1=r[k]}
     for(let j=Math.max(0,Math.ceil((z0-Z)/p-.5));j<=Math.min(H-1,Math.floor((z1-Z)/p-.5));j++){const z=Z+(j+.5)*p,xs=[];
       for(let k=0,n=r.length;k<n;k+=2){const za=r[k+1],zb=r[(k+3)%n],xa=r[k],xb=r[(k+2)%n];if((za<=z)!==(zb<=z))xs.push(xa+(z-za)/(zb-za)*(xb-xa))}
       xs.sort((a,b)=>a-b);for(let q=0;q+1<xs.length;q+=2)for(let i=Math.max(0,Math.ceil((xs[q]-X)/p-.5));i<=Math.min(W-1,Math.floor((xs[q+1]-X)/p-.5));i++)if(h[j*W+i]<top)h[j*W+i]=top}}
+  const RI=mer===null?null:rivage(W,H,p,X,Z,mer);DOM={p,X,Z,W,H,h,sol,RI,ciel:null,w:0,g:0,q:4};HM={W,H,p,X,Z,sol,h};for(const _ of balayer());}
+// refait les ombres sans bloquer l'image : appeler next() jusqu'à la fin
+export const refaireOmbres=()=>DOM?balayer():[][Symbol.iterator]();
+function*balayer(){const{p,X,Z,W,H,h,sol,RI}=DOM;
   // balayage depuis le soleil : chaque case appartient à un seul rayon, l'ombre reste nette
   const hz_=Math.hypot(SOL.x,SOL.z),ax=SOL.x/hz_,az=SOL.z/hz_,parZ=Math.abs(az)>=Math.abs(ax),mp=parZ?az:ax,ml=parZ?ax:az,A=parZ?H:W,B=parZ?W:H,pente=-ml/Math.abs(mp),chute=p/Math.abs(mp)*Math.tan(AMB.ha*D),seuil=AMB.lib?1.6:.8,dec=pente>0?Math.ceil(A*pente):0,ray=new Float32Array(B+Math.ceil(A*Math.abs(pente))+3).fill(-999),hs=new Float32Array(W*H);
-  for(let n=0;n<A;n++){const j=mp<0?n:A-1-n,d=Math.round(n*pente);for(let i=0;i<B;i++){const id=i-d+dec,k=parZ?j*W+i:i*W+j,s=ray[id]-chute;hs[k]=s;ray[id]=Math.max(s,h[k])}}
+  for(let n=0;n<A;n++){if(n%60===59)yield;const j=mp<0?n:A-1-n,d=Math.round(n*pente);for(let i=0;i<B;i++){const id=i-d+dec,k=parZ?j*W+i:i*W+j,s=ray[id]-chute;hs[k]=s;ray[id]=Math.max(s,h[k])}}
   // part de ciel visible, maille de 12 m
-  const q=4,w=Math.floor(W/q),g=Math.floor(H/q),hm=new Float32Array(w*g),so=new Float32Array(w*g),ciel=new Float32Array(w*g);
+  const q=4,w=Math.floor(W/q),g=Math.floor(H/q);let ciel=DOM.ciel;if(!ciel){ciel=DOM.ciel=new Float32Array(w*g);const hm=new Float32Array(w*g),so=new Float32Array(w*g);
   for(let j=0;j<g;j++)for(let i=0;i<w;i++){let m=0;for(let a=0;a<q;a++)for(let b=0;b<q;b++)m+=h[(j*q+a)*W+i*q+b];hm[j*w+i]=m/16;so[j*w+i]=sol[(j*q+2)*W+i*q+2]}
-  const DI=[1,2,3,5,8,13];for(let j=0;j<g;j++)for(let i=0;i<w;i++){let t=0;for(let a=0;a<8;a++){const c=Math.cos(a*.7854),s=Math.sin(a*.7854);let m=0;for(const d of DI){const x=Math.round(i+c*d),y=Math.round(j+s*d);if(x<0||y<0||x>=w||y>=g)break;const e=(hm[y*w+x]-so[j*w+i])/(d*12);if(e>m)m=e}t+=1/(1+m*m)}ciel[j*w+i]=t/8}
-  const F=T.DataUtils.toHalfFloat,o=new Uint16Array(W*H*4),un=F(1),ecl=(i,j)=>{i=i<0?0:i>=W?W-1:i;j=j<0?0:j>=H?H-1:j;const k=j*W+i;return hs[k]<sol[k]+seuil?1:0};
-  for(let j=0;j<H;j++)for(let i=0;i<W;i++){const k=j*W+i,u=Math.max(0,Math.min(w-1.001,(i+.5)/q-.5)),v=Math.max(0,Math.min(g-1.001,(j+.5)/q-.5)),a=Math.floor(u),b=Math.floor(v),fu=u-a,fv=v-b,c=b*w+a;
+  const DI=[1,2,3,5,8,13];for(let j=0;j<g;j++)for(let i=0;i<w;i++){let t=0;for(let a=0;a<8;a++){const c=Math.cos(a*.7854),s=Math.sin(a*.7854);let m=0;for(const d of DI){const x=Math.round(i+c*d),y=Math.round(j+s*d);if(x<0||y<0||x>=w||y>=g)break;const e=(hm[y*w+x]-so[j*w+i])/(d*12);if(e>m)m=e}t+=1/(1+m*m)}ciel[j*w+i]=t/8}}
+  const F=T.DataUtils.toHalfFloat,o=new Uint16Array(W*H*4),un=F(60),ecl=(i,j)=>{i=i<0?0:i>=W?W-1:i;j=j<0?0:j>=H?H-1:j;const k=j*W+i;return hs[k]<sol[k]+seuil?1:0};
+  for(let j=0;j<H;j++){if(j%40===39)yield;for(let i=0;i<W;i++){const k=j*W+i,u=Math.max(0,Math.min(w-1.001,(i+.5)/q-.5)),v=Math.max(0,Math.min(g-1.001,(j+.5)/q-.5)),a=Math.floor(u),b=Math.floor(v),fu=u-a,fv=v-b,c=b*w+a;
     o[k*4]=F(Math.max(hs[k],sol[k]-20));o[k*4+1]=F((ecl(i,j)*4+(ecl(i-1,j)+ecl(i+1,j)+ecl(i,j-1)+ecl(i,j+1))*2+ecl(i-1,j-1)+ecl(i+1,j-1)+ecl(i-1,j+1)+ecl(i+1,j+1))/16);
-    o[k*4+2]=F((ciel[c]*(1-fu)+ciel[c+1]*fu)*(1-fv)+(ciel[c+w]*(1-fu)+ciel[c+w+1]*fu)*fv);o[k*4+3]=un}
-  const t=new T.DataTexture(o,W,H,T.RGBAFormat,T.HalfFloatType);t.minFilter=t.magFilter=T.LinearFilter;t.needsUpdate=true;HM={W,H,p,X,Z,sol,h};uVille.uOmb.value?.dispose();uVille.uOmb.value=t;uVille.uReg.value.set(X,Z,1/(W*p),1/(H*p))}
+    o[k*4+2]=F((ciel[c]*(1-fu)+ciel[c+1]*fu)*(1-fv)+(ciel[c+w]*(1-fu)+ciel[c+w+1]*fu)*fv);o[k*4+3]=RI?F(RI[k]):un}}
+  const t=new T.DataTexture(o,W,H,T.RGBAFormat,T.HalfFloatType);t.minFilter=t.magFilter=T.LinearFilter;t.needsUpdate=true;uVille.uOmb.value?.dispose();uVille.uOmb.value=t;uVille.uReg.value.set(X,Z,1/(W*p),1/(H*p))}
+
+// distance signée à la plage la plus proche, en mètres : positive en mer, négative sur le sable, 60 loin de tout sable
+function rivage(W,H,p,X,Z,mer){const d=new Float32Array(W*H).fill(60),s=DOM_SOL(W,H,p,X,Z);for(let j=1;j<H-1;j++)for(let i=1;i<W-1;i++){const k=j*W+i;if(s[k]===9&&(s[k-1]===7||s[k+1]===7||s[k-W]===7||s[k+W]===7))d[k]=0}
+  const a=p,b=p*1.414;for(let j=1;j<H;j++)for(let i=1;i<W-1;i++){const k=j*W+i;d[k]=Math.min(d[k],d[k-1]+a,d[k-W]+a,d[k-W-1]+b,d[k-W+1]+b)}for(let j=H-2;j>=0;j--)for(let i=W-2;i>0;i--){const k=j*W+i;d[k]=Math.min(d[k],d[k+1]+a,d[k+W]+a,d[k+W-1]+b,d[k+W+1]+b)}
+  for(let k=0;k<d.length;k++)if(s[k]!==7&&d[k]<60)d[k]=-d[k];return d}
+const DOM_SOL=(W,H,p,X,Z)=>{const s=new Uint8Array(W*H);for(let j=0;j<H;j++)for(let i=0;i<W;i++)s[j*W+i]=nature(X+(i+.5)*p,Z+(j+.5)*p);return s};
 
 // ---- bruits et ciel partagés par les shaders ----
 export const BRUIT=`
@@ -122,9 +133,9 @@ mo_=instanceMatrix*mo_;nm_=mat3(instanceMatrix)*nm_;
 #endif
 vMonde=(modelMatrix*mo_).xyz;vNm=nm_;`);
     let lum=T.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );','getDirectionalLightInfo( directionalLight, directLight );directLight.color*=omV;').replace('getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal )','getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal )*ciV');
-    s.fragmentShader=vary+decl+'\n#define CIELT uCielT\nuniform sampler2D uOmb,uLamp;uniform samplerCube uEnv;uniform highp sampler2DArray uTex;uniform float uFeu,uEnvOn,uNuit,uNeige,uMouille;uniform vec3 uCielT,uSol;uniform vec4 uReg;varying vec3 vMonde;varying vec3 vNm;vec3 emi;float omV,ciV,hb=0.,hbk=0.,sn_=1.;'+BRUIT+`vec3 ph(float k,vec2 u){return pow(texture(uTex,vec3(u,k)).rgb,vec3(2.2))*4.;}vec3 ph2(float k,vec2 u){float n=smoothstep(.35,.65,gr(u*.37+k));return mix(ph(k,u),ph(k,mat2(.8,.6,-.6,.8)*u*.83+.37),n);}vec3 reflet(vec3 r,float l){return uEnvOn>.5?textureLod(uEnv,vec3(-r.x,r.yz),l).rgb:cielV(r)*.95;}`+fonc+'\n'+s.fragmentShader
+    s.fragmentShader=vary+decl+'\n#define CIELT uCielT\nuniform sampler2D uOmb,uLamp;uniform samplerCube uEnv;uniform highp sampler2DArray uTex;uniform float uFeu,uEnvOn,uNuit,uNeige,uMouille;uniform vec3 uCielT,uSol;uniform vec4 uReg;varying vec3 vMonde;varying vec3 vNm;vec3 emi;float omV,ciV,rv=60.,hb=0.,hbk=0.,sn_=1.;'+BRUIT+`vec3 ph(float k,vec2 u){return pow(texture(uTex,vec3(u,k)).rgb,vec3(2.2))*4.;}vec3 ph2(float k,vec2 u){float n=smoothstep(.35,.65,gr(u*.37+k));return mix(ph(k,u),ph(k,mat2(.8,.6,-.6,.8)*u*.83+.37),n);}vec3 reflet(vec3 r,float l){return uEnvOn>.5?textureLod(uEnv,vec3(-r.x,r.yz),l).rgb:cielV(r)*.95;}`+fonc+'\n'+s.fragmentShader
       .replace('#include <color_fragment>',`emi=vec3(0.);{vec3 nw=normalize(vNm);vec4 o_=texture2D(uOmb,(vMonde.xz+nw.xz*${sol?'.2':'2.4'}-uReg.xy)*uReg.zw);
-vec2 h_=abs((vMonde.xz-uReg.xy)*uReg.zw-.5);if(max(h_.x,h_.y)>.499)o_=vec4(-999.,1.,.9,1.);omV=${sol?'smoothstep(.3,.7,o_.g)':'smoothstep(-1.4,1.4,vMonde.y-o_.r)'};ciV=.16+.84*${sol?'o_.b':'mix(o_.b,1.,smoothstep(5.,110.,vMonde.y))'};}\n`+(fs||'#include <color_fragment>')+LUM)
+vec2 h_=abs((vMonde.xz-uReg.xy)*uReg.zw-.5);if(max(h_.x,h_.y)>.499)o_=vec4(-999.,1.,.9,60.);omV=${sol?'smoothstep(.3,.7,o_.g)':'smoothstep(-1.4,1.4,vMonde.y-o_.r)'};rv=o_.a;ciV=.16+.84*${sol?'o_.b':'mix(o_.b,1.,smoothstep(5.,110.,vMonde.y))'};}\n`+(fs||'#include <color_fragment>')+LUM)
       .replace('#include <normal_fragment_begin>',fixe?'vec3 normal=normalize(vNormal);vec3 nonPerturbedNormal=normal;':'#include <normal_fragment_begin>').replace('#include <normal_fragment_maps>','if(hbk>0.){vec3 sx_=dFdx(vViewPosition),sy_=dFdy(vViewPosition),r1_=cross(sy_,normal),r2_=cross(normal,sx_);float dt_=dot(sx_,r1_);vec3 g_=sign(dt_)*(dFdx(hb)*r1_+dFdy(hb)*r2_);normal=normalize(abs(dt_)*normal-hbk*g_);}').replace('#include <emissivemap_fragment>','totalEmissiveRadiance+=emi;').replace('#include <lights_fragment_begin>',lum).replace('#include <dithering_fragment>','#include <dithering_fragment>\nif(!(dot(gl_FragColor.rgb,vec3(1.))<9e3))gl_FragColor.rgb=vec3(.1);gl_FragColor.rgb=min(gl_FragColor.rgb,vec3(12.));')};// un pixel invalide ferait un grand halo
   
   m.customProgramCacheKey=()=>cle+vs+pos+fs+sol+fixe;return m}
