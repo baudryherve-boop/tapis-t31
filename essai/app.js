@@ -1358,10 +1358,10 @@ function bindDecor(){ const f = () => document.querySelectorAll('.dsel').forEach
 const wk = () => (L.sess.gpx && L.sess.gpx.walk) || (L.sess.decor && L.sess.decor.walk);
 const walkKm = () => L.sess.gpx ? gpxKm() : (L.sess.decor.from + L.dist) % L.sess.decor.km;
 /* réglages des balades : lumière, météo, sons, radio */
-const WS = () => S.settings.balade && 'zoom' in S.settings.balade ? S.settings.balade : (S.settings.balade = Object.assign({amb:'soir', met:'clair', date:'', jourv:'non', sais:'printemps', dvoit:60, dpiet:120, faune:true, qual:'max', palier:-1, bat:false, v:4.2, adapt:'effort', pas:40, ralenti:true, survol:true, voix:true, fant:true, photot:7, photod:150, but:0, vol:.5, air:'lieu', vmus:25, plan:'tourne', zoom:2000,
+const WS = () => S.settings.balade && 'zoom' in S.settings.balade ? S.settings.balade : (S.settings.balade = Object.assign({amb:'soir', met:'clair', date:'', jourv:'non', sais:'printemps', dvoit:60, dpiet:120, faune:true, qual:'max', ips:false, palier:-1, bat:false, v:4.2, adapt:'effort', pas:40, ralenti:true, survol:true, voix:true, fant:true, photot:7, photod:150, but:0, vol:.5, air:'lieu', vmus:25, plan:'tourne', zoom:2000,
   meteo:false, bruit:true, mus:true, radio:'', rvol:60, photo:true, vue:'yeux'}, S.settings.balade || {}));
 // ce que la vue 3D reçoit : mêmes noms que ses propres réglages
-const vueOpt = () => { const o = WS(), r = {}; for (const k of ['amb','date','jourv','sais','dvoit','dpiet','faune','vue','qual','palier','bat','pas','ralenti','photo','photot','photod','vol','air','vmus','plan','zoom']) r[k] = o[k]; r.meteo = o.amb === 'lieu' && o.meteo ? LMAP && LMAP.met || 'clair' : o.met; return r; };
+const vueOpt = () => { const o = WS(), r = {}; for (const k of ['amb','date','jourv','sais','dvoit','dpiet','faune','vue','qual','ips','palier','bat','pas','ralenti','photo','photot','photod','vol','air','vmus','plan','zoom']) r[k] = o[k]; if (o.qual === 'perso') for (const k in o) if (k.startsWith('q_')) r[k] = o[k]; r.meteo = o.amb === 'lieu' && o.meteo ? LMAP && LMAP.met || 'clair' : o.met; return r; };
 const vuePoste = m => { if (!LMAP || !LMAP.walk || !LMAP.ready || !LMAP.f || !LMAP.f.contentWindow) return false; LMAP.f.contentWindow.postMessage({tapis:null, ...m}, location.origin); return true; };
 // météo réelle du lieu (Open-Meteo, sans compte) ; sans réponse en 3 s, temps dégagé
 async function meteoLieu(w){

@@ -187,12 +187,12 @@ function comble(t,R,an,sol,h0,H,c,mur,seed,dist,hm){let ok=null;const r=R[0],n=r
   const V=q=>{const o=[];for(let i=0;i<q.length;i+=2)o.push(new T.Vector2(q[i],q[i+1]));return o},pts=V(ok),tr=R.slice(1).map(V);let F=[];try{F=T.ShapeUtils.triangulateShape(pts,tr)}catch{}const all=[...pts,...tr.flat()],b=t.tp.length/3;for(const p of all){t.tp.push(p.x,sol+H,p.y);t.tn.push(0,1,0);t.t1.push(...zi);t.t2.push(15,0,0)}for(const[x,y,z]of F){const A=all[x],B=all[y],D=all[z];(B.x-A.x)*(D.y-A.y)-(B.y-A.y)*(D.x-A.x)<0?t.ti.push(b+x,b+y,b+z):t.ti.push(b+x,b+z,b+y)}}
 function lucarne(t,A,B,sol,y0,y1,nx,nz,seed){const b=t.p.length/3,l=Math.hypot(B[0]-A[0],B[1]-A[1]);t.p.push(A[0],sol+y0,A[1],B[0],sol+y0,B[1],B[0],sol+y1,B[1],A[0],sol+y1,A[1]);for(let k=0;k<4;k++){t.n.push(nx,0,nz);t.k1.push(220,212,196);t.k2.push(15,seed,4)}t.q.push(0,y0,l,y1,l,y0,l,y1,l,y1,l,y1,0,y1,l,y1);t.i.push(b,b+2,b+1,b,b+3,b+2)}
 export function immeubles(L,scene,lieu={}){
-  const tuiles=new Map(),PAS=260,vol=[];const tu=(x,z)=>{const k=Math.floor(x/PAS)+','+Math.floor(z/PAS);let t=tuiles.get(k);if(!t)tuiles.set(k,t={p:[],n:[],q:[],k1:[],k2:[],i:[],gp:[],gn:[],gq:[],gi:[],tp:[],tn:[],t1:[],t2:[],ti:[]});return t};
+  const tuiles=new Map(),PAS=260,vol=[],murs=[];const tu=(x,z)=>{const k=Math.floor(x/PAS)+','+Math.floor(z/PAS);let t=tuiles.get(k);if(!t)tuiles.set(k,t={p:[],n:[],q:[],k1:[],k2:[],i:[],gp:[],gn:[],gq:[],gi:[],tp:[],tn:[],t1:[],t2:[],ti:[]});return t};
   for(const[st0,rgb,base,haut,mini,forme,rh,rd,dist,anneaux]of L){const nu=st0===9,st=nu?6:st0;
     const sol=base/10,H=haut/10,h0=mini/10,R=anneaux.map(a=>deplier(a[0],10)),r=R[0],n=r.length/2,seed=Math.abs(Math.round(r[0]*7.3+r[1]*3.1))%256,c=[rgb>>16,rgb>>8&255,rgb&255];
     if(!h0||h0<4)vol.push({r,top:sol+H});
     let cx=0,cz=0;for(let i=0;i<n;i++){cx+=r[i*2]/n;cz+=r[i*2+1]/n}const t=tu(cx,cz),hm=forme&&forme!==6?H-rh/10:H;
-    const mur=(ax,az,bx,bz,v0,v1,fl,L0,s2=st,cc=c)=>{const dx=bx-ax,dz=bz-az,l=Math.hypot(dx,dz);if(l<.05||v1-v0<.05)return;const nx=dz/l,nz=-dx/l,b=t.p.length/3;t.p.push(ax,sol+v0,az,bx,sol+v0,bz,bx,sol+v1,bz,ax,sol+v1,az);for(let k=0;k<4;k++){t.n.push(nx,0,nz);t.k1.push(...cc);t.k2.push(s2,seed,fl)}t.q.push(0,v0,l,H,l,v0,l,H,l,v1,l,H,0,v1,l,H);t.i.push(b,b+2,b+1,b,b+3,b+2)};
+    const mur=(ax,az,bx,bz,v0,v1,fl,L0,s2=st,cc=c)=>{const dx=bx-ax,dz=bz-az,l=Math.hypot(dx,dz);if(l<.05||v1-v0<.05)return;const nx=dz/l,nz=-dx/l,b=t.p.length/3;t.p.push(ax,sol+v0,az,bx,sol+v0,bz,bx,sol+v1,bz,ax,sol+v1,az);for(let k=0;k<4;k++){t.n.push(nx,0,nz);t.k1.push(...cc);t.k2.push(s2,seed,fl)}if(fl<2&&dist<170&&s2!==9&&s2<20&&s2!==14&&s2!==15&&s2!==16&&!h0)murs.push([ax,az,bx,bz,sol,v0,v1,H,fl,s2,seed,cc]);t.q.push(0,v0,l,H,l,v0,l,H,l,v1,l,H,0,v1,l,H);t.i.push(b,b+2,b+1,b,b+3,b+2)};
     R.forEach((q,a)=>{const m=anneaux[a][1]||0,k=q.length/2;for(let i=0;i<k;i++){const j=(i+1)%k,ax=q[i*2],az=q[i*2+1],bx=q[j*2],bz=q[j*2+1],vo=m?m[i]:0;const v0=h0||-3;
       if(vo>=hm-1)continue;if(vo>3||nu){mur(ax,az,bx,bz,vo>3?Math.max(vo-1,v0):v0,hm,vo>3&&!nu&&hm-vo>13&&vo<hm*.62?0:2)}else mur(ax,az,bx,bz,v0,hm,a===0&&!h0&&(st<7||st===10||st>16)&&st!==5&&dist<260&&hm>4?1:0);
       if(st===10&&a===0&&!vo&&!h0&&dist<130&&hm>9)balcons(t,ax,az,bx,bz,sol,hm,c);
@@ -224,4 +224,4 @@ export function immeubles(L,scene,lieu={}){
     const g=new T.BufferGeometry();g.setAttribute('position',ba(new Float32Array(t.p),3));g.setAttribute('normal',ba(new Int8Array(t.n.map(v=>Math.round(v*127))),3,true));g.setAttribute('q',ba(new Float32Array(t.q),4));g.setAttribute('k1',ba(new Uint8Array(t.k1),3));g.setAttribute('k2',ba(new Uint8Array(t.k2),3));g.setIndex(ba(new Uint32Array(t.i),1));
     const o=new T.BufferGeometry();o.setAttribute('position',ba(new Float32Array(t.tp),3));o.setAttribute('normal',ba(new Int8Array(t.tn.map(v=>Math.round(v*127))),3,true));o.setAttribute('k1',ba(new Uint8Array(t.t1),3));o.setAttribute('k2',ba(new Uint8Array(t.t2),3));o.setIndex(ba(new Uint32Array(t.ti),1));
     nt+=t.i.length/3+t.ti.length/3;for(const[a,m]of[[g,mf],[o,mt]]){if(!a.index.count)continue;const e=new T.Mesh(a,m);e.matrixAutoUpdate=false;scene.add(e)}}
-  return{vol,nt}}
+  return{vol,nt,murs}}

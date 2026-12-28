@@ -165,6 +165,9 @@ function transp(t, champ){
 }
 
 /* ---------- volet des réglages ---------- */
+// curseurs de qualité et leurs valeurs par niveau : une seule liste, celle du moteur
+let FINS = {CURSEURS:[], PRESETS:{}}; import('./balades/qualite.js').then(m => { FINS = m; if (volet) pan(); }).catch(() => {});
+const finDe = (o, k) => o.qual === 'perso' ? o[k] ?? FINS.PRESETS.max[k] : (FINS.PRESETS[o.qual] || FINS.PRESETS.eq)[k];
 const PC = (a, b, s, u) => ({a, b, s, u}), AUTO = ['lieu','moi','date'], auto = o => AUTO.includes(o.amb);
 const ALL = [[3,'Flânerie, 3 km/h'],[4.2,'Marche tranquille, 4,2 km/h'],[5,'Marche normale, 5 km/h'],[6.5,'Marche rapide, 6,5 km/h'],[8,'Course tranquille, 8 km/h'],[10,'Course, 10 km/h'],[12,'Course rapide, 12 km/h']];
 const AMBS = [['jour','Après-midi'],['soir','Fin de journée'],['nuit','Nuit'],['pluie','Pluie'],['neige','Neige'],['lieu','Heure du lieu'],['moi','Mon heure'],['date','Autre date']];
@@ -172,7 +175,7 @@ const AMBS = [['jour','Après-midi'],['soir','Fin de journée'],['nuit','Nuit'],
 const OPTS = [
  ['amb','Image','Heure et météo',AMBS], ['date','Image','Date et heure','date','à l\'horloge du lieu',o => o.amb === 'date'], ['meteo','Image','Météo réelle du lieu',true,'avec internet, au prochain départ',o => o.amb === 'lieu'], ['met','Image','Météo',[['clair','Dégagée'],['pluie','Pluie'],['neige','Neige']],'',o => auto(o) && !(o.meteo && o.amb === 'lieu')], ['jourv','Image','Le jour avance',[['non','Non'],['quatre','4 heures par heure de marche'],['trajet','De l\'aube au soir sur le trajet']],'',auto],
  ['sais','Image','Saison',[['automne','Automne'],['hiver','Hiver'],['printemps','Printemps'],['ete','Été']],'',o => !auto(o)], ['vue','Image','Vue',X.WVUES], ['dvoit','Image','Voitures',PC(0,200,10,' %')], ['dpiet','Image','Passants',PC(0,200,10,' %')], ['faune','Image','Animaux',true],
- ['qual','Qualité','Qualité de l\'image',[['auto','Automatique'],['max','Maximale'],['eq','Équilibrée'],['eco','Légère']]], ['essai','Qualité','Régler selon l\'appareil','bouton','Essayer'], ['bat','Qualité','Économie de batterie',true,'30 images par seconde'],
+ ['qual','Qualité','Qualité de l\'image',[['auto','Automatique'],['max','Maximale'],['eq','Équilibrée'],['eco','Légère'], ['perso','Personnalisée']],'choisissez un niveau, ou réglez les curseurs plus bas'], ['essai','Qualité','Régler selon l\'appareil','bouton','Essayer'], ['bat','Qualité','Économie de batterie',true,'30 images par seconde'], ['ips','Qualité','Afficher les images par seconde',true,'60 : très fluide, 30 : correct'], ['fins','Qualité','','fins'],
  ['v','Marche','Allure',ALL,'c\'est la vitesse demandée au tapis',() => !!L.sess.gpx], ['vp','Marche','Allure personnelle',PC(2,12,.1,' km/h'),'',() => !!L.sess.gpx], ['adapt','Marche','Effet de la pente',[['effort','Effort constant'],['rando','Randonneur'],['aucun','Aucun']],'le tapis ralentit dans les montées, et s\'incline',() => !!L.sess.gpx], ['allure','Marche','','allure'],
  ['pas','Marche','Balancement du pas',PC(0,100,10,' %')], ['ralenti','Marche','Regarder les monuments',true,'la vue se tourne vers le lieu, le tapis garde sa vitesse'],
  ['trajets','Visite','Changer de trajet','bouton','Trajets'], ['survol','Visite','Survol au départ',true,'avant que le tapis ne démarre'], ['voix','Visite','Voix',true,'lieux et passages'], ['fant','Visite','Fantôme',true,'votre meilleur passage sur ce trajet'], ['seances','Visite','Séance fractionnée','bouton','Mes séances','vos séances Coach T31, la balade en décor'],
@@ -180,12 +183,14 @@ const OPTS = [
  ['bruit','Son','Bruits du lieu',true], ['vol','Son','Volume des bruits',PC(10,100,5,' %')], ['mus','Son','Musique',true,'composée par l\'appli'], ['air','Son','Air',() => airs], ['vmus','Son','Volume de la musique',PC(5,100,5,' %')], ['radio','Son','Radio en direct',() => X.radios(),'avec internet ; elle coupe la musique'], ['rvol','Son','Volume de la radio',PC(5,100,5,' %')],
  ['plan','Plan','Orientation',[['tourne','Tourne avec vous'],['nord','Nord en haut'],['entier','Trajet entier']]], ['zoom','Plan','Largeur visible',PC(200,2000,100,' m')],
  ['fenetres','Fenêtres','','fenetres'], ['seance','Séance','','seance']], RUB = [...new Set(OPTS.map(o => o[1]))];
-const VERSVUE = ['amb','date','met','jourv','sais','vue','dvoit','dpiet','faune','qual','bat','pas','ralenti','photo','photot','photod','vol','air','vmus','plan','zoom']; // appliqués tout de suite dans la vue 3D
+const VERSVUE = ['amb','date','met','jourv','sais','vue','dvoit','dpiet','faune','qual','ips','bat','pas','ralenti','photo','photot','photod','vol','air','vmus','plan','zoom']; // appliqués tout de suite dans la vue 3D
 function pan(){
   const d = $('#pepan'); if (!d) return; d.hidden = !volet; if (!volet) return; const o = X.WS(), y = d.dataset.r === rub ? d.scrollTop : 0; d.dataset.r = rub;
   const ligne = ([k, , n, t, aide, si]) => { if (si && typeof si === 'function' && !si(o)) return ''; const lab = x => `<span>${x}${aide && t !== 'bouton' ? `<small>${aide}</small>` : ''}</span>`;
     if (t === 'fenetres') return `<label><span>Verrouiller<small>rien ne peut être déplacé</small></span><input type="checkbox" data-r="verrou" ${P().verrou ? 'checked' : ''}></label><label><span>Transparence : <output>${P().op} %</output></span><input type="range" min="0" max="100" step="5" data-t="tout" value="${P().op}"></label>${choixDisp()}<div class="li" style="margin-top:12px"><button data-b="modifier" class="primary">Modifier les fenêtres</button></div>`;
     if (t === 'seance') return '<div class="li col"><button data-b="etapes">Voir les étapes</button><button data-b="verrouiller">Verrouiller l\'écran</button><button data-b="vocales">Commandes vocales</button><button data-b="carte">' + (L.sess.gpx ? 'Carte au lieu de la vue 3D' : 'Écran classique au lieu de la vue 3D') + '</button></div>';
+    if (t === 'fins') return '<h4>Réglages fins</h4><p>Vers la droite, l\'image est plus belle. Vers la gauche, elle est plus fluide.</p>' + FINS.CURSEURS.map(([c, nom, info, a, b, s, dit, cout]) => { const v = finDe(o, c), q = [info, cout > 2 ? 'pèse beaucoup sur la fluidité' : ''].filter(Boolean).join(', ');
+      return `<label><span>${nom} : <output>${dit(v)}</output>${q ? `<small>${q}</small>` : ''}</span><input type="range" min="${a}" max="${b}" step="${s}" data-r="${c}" value="${v}"></label>`; }).join('');
     if (t === 'allure') return L.sess.gpx ? `<div class="li"><button data-b="allure" class="primary" ${X.allureVoulue() ? '' : 'disabled'}>Appliquer au tapis</button></div>` : '<p>La séance choisie garde ses vitesses et ses pentes. La balade n\'est que le décor.</p>';
     if (t === 'bouton') return `<div class="ligne"><span>${n}${si && typeof si === 'string' ? `<small>${si}</small>` : ''}</span><button data-b="${k}">${aide}</button></div>`;
     if (t === true) return `<label>${lab(n)}<input type="checkbox" data-r="${k}" ${o[k] ? 'checked' : ''}></label>`;
@@ -201,6 +206,8 @@ function ferme(){ volet = false; pan(); montrer(); }
 function regle(t){ // un réglage du volet vient de changer
   const k = t.dataset.r, o = X.WS(), v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? +t.value : t.value;
   if (k === 'verrou') { P().verrou = v; return X.save(); }
+  if (k.startsWith('q_')) { for (const c of FINS.CURSEURS) o[c[0]] = finDe(o, c[0]); o.qual = 'perso'; o[k] = v; X.save(); X.poste({opt:X.options()}); return; } // toucher un curseur passe la qualité à « Personnalisée »
+  if (k === 'qual' && v === 'perso') for (const c of FINS.CURSEURS) o[c[0]] = finDe(o, c[0]);
   if (k === 'vp') o.v = v; else if (k === 'v' || k === 'but') o[k] = +v; else if (k === 'vol') o.vol = v/100; else o[k] = v;
   if (k === 'amb' && v === 'date' && !o.date) o.date = new Date(Date.now() - new Date().getTimezoneOffset()*6e4).toISOString().slice(0, 16);
   X.save(); if (VERSVUE.includes(k)) X.poste({opt:X.options()}); if (k === 'radio') X.radio(v); if (k === 'rvol') X.radioVol(); if (k === 'bruit' || k === 'mus' || k === 'fant') X.pousse();
@@ -240,8 +247,8 @@ function monte(){ // appelé après chaque affichage de l'écran
   b.addEventListener('pointermove', e => { if (!tire) return; b.style.left = borne(e.clientX - tire.x - tire.q.left + b.offsetWidth/2, b.offsetWidth/2, tire.q.width - b.offsetWidth/2) + 'px'; b.style.top = borne(e.clientY - tire.y - tire.q.top, 0, tire.q.height - 60) + 'px'; });
   for (const t of ['pointerup','pointercancel']) b.addEventListener(t, () => tire = null);
   for (const e_ of [b, d]) { e_.addEventListener('click', e => { const x = e.target.closest('button'); if (!x) return; const s = x.dataset; if (s.rub) { rub = s.rub; return pan(); } if (clicFen(s)) { if (volet) pan(); return; } if (s.b) bouton(s.b); });
-    e_.addEventListener('input', e => { const t = e.target; if (t.dataset.t) return transp(t, t.dataset.t); if (t.type === 'range') { const k = t.dataset.r, u = OPTS.find(o => o[0] === k)[3].u; t.closest('label').querySelector('output').textContent = nb(t.value) + u; } });
-    e_.addEventListener('change', e => { const t = e.target; if (t.dataset.t) { X.save(); return; } if (!t.dataset.r) return; regle(t); if (t.type !== 'range' || t.dataset.r === 'vp') { pan(); const n = d.querySelector(`[data-r="${t.dataset.r}"]`); if (n) n.focus({preventScroll:true}); } }); }
+    e_.addEventListener('input', e => { const t = e.target; if (t.dataset.t) return transp(t, t.dataset.t); if (t.type === 'range') { const k = t.dataset.r, f = FINS.CURSEURS.find(c => c[0] === k); t.closest('label').querySelector('output').textContent = f ? f[6](+t.value) : nb(t.value) + OPTS.find(o => o[0] === k)[3].u; } });
+    e_.addEventListener('change', e => { const t = e.target; if (t.dataset.t) { X.save(); return; } if (!t.dataset.r) return; regle(t); if (t.type !== 'range' || t.dataset.r === 'vp' || t.dataset.r.startsWith('q_')) { pan(); const n = d.querySelector(`[data-r="${t.dataset.r}"]`); if (n) n.focus({preventScroll:true}); } }); }
   $('#pevue').onclick = () => $('#pevue').hidden = true;
   etat(); X.fitLive(); poser();
 }

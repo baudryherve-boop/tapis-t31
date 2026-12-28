@@ -1,6 +1,6 @@
 // Passants : la marche est calculée ici, à partir d'angles relevés sur de vrais marcheurs (hanche, genou, cheville), puis lissée image par image
 import * as T from 'three';
-import {mat,terrain,alt,nature,deplier,alea,mobile} from './monde.js';
+import {mat,libre,GPU,terrain,alt,nature,deplier,alea,mobile} from './monde.js';
 const NF=20,D=Math.PI/180;
 // un cycle complet, du contact du talon au contact suivant, tous les 5 %
 const HAN=[30,29,25,20,14,8,2,-3,-7,-10,-10,-6,0,9,18,26,31,34,34,32],GEN=[5,12,17,18,15,11,8,6,6,9,15,26,40,53,60,59,49,33,15,5],CHE=[0,-5,-4,0,4,6,8,9,10,9,3,-8,-17,-16,-9,-3,0,2,1,0];
@@ -34,7 +34,7 @@ export const chargerPietons=async()=>{const L=await(await fetch('data/passants.j
 const LU=(c,l)=>`mix(texelFetch(uPas,ivec2(gl_VertexID,int(floor(${c}))%${NF}*2+${l}),0).xyz,texelFetch(uPas,ivec2(gl_VertexID,(int(floor(${c}))+1)%${NF}*2+${l}),0).xyz,fract(${c}))`;
 
 // silhouette qui marche : le fantôme, ou vous-même vu d'en haut
-export function marcheur(scene,couleur,opacite){const q=MO[0],uPas={value:q.t},c_p={value:0},m=new T.MeshBasicMaterial({color:couleur,transparent:opacite<1,opacity:opacite,depthWrite:opacite===1});m.onBeforeCompile=s=>{Object.assign(s.uniforms,{uPas,c_p});s.vertexShader='uniform highp sampler2D uPas;uniform float c_p;attribute float zone;\n'+s.vertexShader.replace('#include <begin_vertex>',`vec3 transformed=${LU('c_p',0)};if(zone>4.5&&zone<5.5)transformed=vec3(0.,1.2,0.);`)};m.customProgramCacheKey=()=>'marcheur2';
+export function marcheur(scene,couleur,opacite){const q=MO[0],uPas={value:q.t},c_p={value:0},m=GPU?libre({transparent:true,depthWrite:false,uniforms:{uPas,c_p,cf:{value:new T.Color(couleur)},op:{value:opacite}},vertexShader:'uniform sampler2D uPas;uniform float c_p;attribute float zone;void main(){'+`vec3 p=${LU('c_p',0)};if(zone>4.5&&zone<5.5)p=vec3(0.,1.2,0.);gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,fragmentShader:'uniform vec3 cf;uniform float op;void main(){gl_FragColor=vec4(cf,op);}'}):new T.MeshBasicMaterial({color:couleur,transparent:opacite<1,opacity:opacite,depthWrite:opacite===1});if(!GPU)m.onBeforeCompile=s=>{Object.assign(s.uniforms,{uPas,c_p});s.vertexShader='uniform highp sampler2D uPas;uniform float c_p;attribute float zone;\n'+s.vertexShader.replace('#include <begin_vertex>',`vec3 transformed=${LU('c_p',0)};if(zone>4.5&&zone<5.5)transformed=vec3(0.,1.2,0.);`)};m.customProgramCacheKey=()=>'marcheur2';
   const e=new T.Mesh(q.g.clone(),m);e.visible=false;e.frustumCulled=false;scene.add(e);return(vu,x,y,z,cap,ph)=>{e.visible=vu;if(!vu)return;c_p.value=((ph%1)+1)%1*NF;e.position.set(x,y,z);e.rotation.y=-cap}}
 
 export function passants(trot,hauts,scene,{rare=1,sac=.12,densite=()=>1,moi=null,chaud=false}={}){
