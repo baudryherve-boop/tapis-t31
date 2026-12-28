@@ -807,7 +807,7 @@ RENDER.live = () => {
       <div class="card"><h3>Connexions</h3><p class="mute">Allumez le tapis, fermez l'appli Merach, puis touchez « Tapis » en haut. Pour la Galaxy Watch, lancez Heart for Bluetooth sur la montre puis touchez « Cardio ».</p>
       <div class="row"><button id="lct">Connecter le tapis</button><button id="lch">Connecter le cardio</button></div></div>`;
     if (np) $('#lgo').onclick = () => startFromPlan(np);
-    $('#lct').onclick = connectTread; $('#lch').onclick = connectHr; bindCustom();
+    $('#lct').onclick = () => connectTread(); $('#lch').onclick = connectHr; bindCustom();
     $('#gpxf').onchange = async e => { const f = e.target.files[0]; if (!f) return;
       try { const r = parseGpx(await f.text(), f.name.replace(/\.gpx$/i,'')); S.routes = [r, ...(S.routes||[])].slice(0, 8); save(); RENDER.live(); gpxConfig(0); }
       catch(err) { toast(err.message || 'Fichier GPX illisible'); } };
@@ -1047,9 +1047,9 @@ function gpxSession(route, o){
     cur = {startKm:r1x(km), endKm:r1x(km+len), v:Math.min(p.vmax, v), i:inc, z: inc >= 8 ? 3 : 2, work:true};
     steps.push(cur);
   }
-  // fusion des tronçons trop courts (< 300 m) avec le précédent
+  // fusion avec le précédent : bouts de moins de 100 m, et tronçons de moins de 300 m si la pente change de 1 % au plus
   const merged = [];
-  steps.forEach(s => { const prev = merged[merged.length-1]; if (prev && (s.endKm - s.startKm < .3)) { prev.endKm = s.endKm; } else merged.push(s); });
+  steps.forEach(s => { const prev = merged[merged.length-1]; if (prev && (s.endKm - s.startKm < .1 || s.endKm - s.startKm < .3 && Math.abs(s.i - prev.i) <= 1)) { prev.endKm = s.endKm; } else merged.push(s); });
   merged.forEach((s, k) => { const m = Math.round((s.endKm - s.startKm)*1000);
     s.label = s.i === 0 ? `Plat ou descente · ${m} m` : `${s.i >= 6 ? 'Montée' : 'Faux plat'} ${s.i} % · ${m} m`; s.d = Math.round((s.endKm - s.startKm)/s.v*3600); });
   const all = [...wu.map(x => ({...x})), ...merged];
