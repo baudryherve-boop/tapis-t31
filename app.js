@@ -1065,7 +1065,7 @@ function gpxSession(route, o){
   }
   // fusion des tronçons trop courts (< 300 m) avec le précédent
   const merged = [];
-  steps.forEach(s => { const prev = merged[merged.length-1]; if (prev && !route.walk && (s.endKm - s.startKm < .3)) { // balade 3D : chaque montée de 200 m est gardée
+  steps.forEach(s => { const prev = merged[merged.length-1]; if (prev && !route.walk && (s.endKm - s.startKm < .1 || s.endKm - s.startKm < .3 && Math.abs(s.i - prev.i) <= 1)) { // balade 3D : chaque montée de 200 m est gardée
     prev.endKm = s.endKm; } else merged.push(s); });
   merged.forEach((s, k) => { const m = Math.round((s.endKm - s.startKm)*1000);
     s.label = s.i === 0 ? `Plat ou descente · ${m} m` : `${s.i >= 6 ? 'Montée' : 'Faux plat'} ${s.i} % · ${m} m`; s.d = Math.round((s.endKm - s.startKm)/s.v*3600); });
