@@ -35,11 +35,11 @@ const versAppli=m=>{if(TAPIS&&parent!==self)parent.postMessage({balade:TAPIS,...
 const garde_=(k,v)=>TAPIS&&v!==undefined?null:memo(k,v);
 const av_=p=>{$('barre').firstChild.style.width=p+'%';$('etat').textContent=`Chargement des rues… ${p} %`};
 // ---- réglages gardés d'une visite à l'autre ----
-const OPT={amb:'lieu',meteo:'clair',date:'',sais:'automne',dvoit:100,dpiet:100,auto2:0,vue:'yeux',film:false,allure:'tranquille',a_perso:7,adapt:'effort',pas:40,ralenti:true,qual:'auto',...PRESETS.eq,ips:false,moteur:'auto',bat:false,survol:true,voix:true,fant:true,sons:true,vol:.6,mus:true,air:'lieu',vmus:25,faune:true,photo:true,photot:7,photod:150,seance:'aucune',jourv:'non',palier:-1,temps:0,but:0,plan:'tourne',zoom:600,op:75,g_mode:'pente',g_v:5.5,g_duree:120,g_pause:0,g_pas:'5'};try{Object.assign(OPT,JSON.parse(garde_('ny-reglages')||'{}'))}catch{}
+const OPT={amb:'lieu',meteo:'clair',date:'',sais:'automne',dvoit:100,dpiet:100,auto2:0,vue:'yeux',fov:0,film:false,allure:'tranquille',a_perso:7,adapt:'effort',pas:40,ralenti:true,qual:'auto',...PRESETS.eq,ips:false,moteur:'auto',bat:false,survol:true,voix:true,fant:true,sons:true,vol:.6,mus:true,air:'lieu',vmus:25,faune:true,photo:true,photot:7,photod:150,seance:'aucune',jourv:'non',palier:-1,temps:0,but:0,plan:'tourne',zoom:600,op:75,g_mode:'pente',g_v:5.5,g_duree:120,g_pause:0,g_pas:'5'};try{Object.assign(OPT,JSON.parse(garde_('ny-reglages')||'{}'))}catch{}
 if(OPT.vue==='sol'||!VUES.some(v=>v[0]===OPT.vue))OPT.vue='yeux';if(!OPT.auto2){OPT.amb='lieu';OPT.auto2=1}
 const garderOpt=()=>garde_('ny-reglages',JSON.stringify(OPT));const har=n=>(location.hash.match(new RegExp('[&#]'+n+'=(\\w+)'))||[])[1];if(TAPIS)Object.assign(OPT,{amb:har('amb')||'jour',sais:'ete',meteo:har('met')||'clair',jourv:har('jour')||'non',vue:har('vue')||'yeux',photo:har('photo')!=='0',photot:7,photod:150,mus:false,survol:false,voix:false,fant:false,but:0});
 // réglages reçus de Coach T31 (adresse, puis messages) : seulement ceux-ci, du même type que l'actuel et dans leurs bornes
-const PERMIS={amb:0,meteo:0,date:0,sais:0,jourv:0,dvoit:[0,200],dpiet:[0,200],faune:0,vue:0,qual:0,...BORNES,ips:0,palier:[-1,9],bat:0,pas:[0,100],ralenti:0,survol:0,photo:0,photot:[2,30],photod:[20,600],vol:[0,1],air:0,vmus:[0,100],plan:0,zoom:[100,4000]},
+const PERMIS={amb:0,meteo:0,date:0,sais:0,jourv:0,dvoit:[0,200],dpiet:[0,200],faune:0,vue:0,fov:[0,110],qual:0,...BORNES,ips:0,palier:[-1,9],bat:0,pas:[0,100],ralenti:0,survol:0,photo:0,photot:[2,30],photod:[20,600],vol:[0,1],air:0,vmus:[0,100],plan:0,zoom:[100,4000]},
  prendre=q=>Object.keys(q||{}).filter(k=>{const v=q[k],b=PERMIS[k];if(b===undefined||typeof v!==typeof OPT[k]||v===OPT[k]||b&&!(v>=b[0]&&v<=b[1]))return false;OPT[k]=v;return true});
 if(TAPIS)try{prendre(JSON.parse(decodeURIComponent((location.hash.match(/&opt=([^&]+)/)||[])[1]||'%7B%7D')))}catch{}
 if(FIXE){const h=n=>(location.hash.match(new RegExp(n+'=(\\w+)'))||[])[1];Object.assign(OPT,{amb:h('amb')||'jour',meteo:h('met')||'clair',date:(h('t')||'').replace(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)$/,'$1-$2-$3T$4:$5'),dvoit:+(h('dv')||100),dpiet:+(h('dp')||100),sais:h('sais')||'automne',qual:h('q')||'max',...Object.fromEntries(CLES.filter(h).map(k=>[k,+h(k)])),vue:'yeux',survol:false,voix:false,sons:false,mus:false,fant:false})}
@@ -145,11 +145,12 @@ const affV=()=>{VB=kmh()/3.6;$('ballure').textContent=fr(kmh())+' km/h';const t=
 const regler=v=>{vit=Math.max(1,Math.min(12,+v||1));$('vitesse').value=vit;$('vitesse').style.setProperty('--p',(vit-1)/11);affV()};
 $('vitesse').oninput=e=>{regler(e.target.value);garde_('ny-vitesse',vit)};
 // ---- tapis de course : l'appli envoie la distance parcourue et la vitesse ; entre deux messages, la vue avance d'elle-même ----
+let DORT=false;   // l'appli montre sa carte : la vue suit la marche (lieux, photos, voix, sons) sans rien dessiner
 const ORD={s:0,v:0,on:false,t:0};let FANT=null,PHOTOS=false,volFait=false;   // FANT : place du fantôme en mètres ; PHOTOS : l'appli montre elle-même les photos
 function suivreTapis(dt){if(FANT===null)ecart=null;else{gs=ecart===null||Math.abs(FANT-gs)>40?FANT:gs+(ORD.on?ORD.v*dt:0)+(FANT-gs)*Math.min(1,dt);ecart=gs-sG}if(vol&&ORD.on)arreterVol();const cible=Math.min(LG,ORD.s+(ORD.on?ORD.v*Math.min(3,(performance.now()-ORD.t)/1000):0)),e=cible-sG;if(Math.abs(e)>40){allerA(cible,false);guide=true;vit=0;return}
  const v=ORD.on?Math.max(0,ORD.v+e*.4):Math.abs(e)>.5?e*.8:0;guide=true;vG=v;vit=v/VB}
 if(TAPIS)addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==parent||!e.data||e.data.tapis===undefined)return;const d=e.data;if(d.son!==undefined){OPT.sons=!!d.son;sons(OPT.sons,OPT.vol)}if(d.mus!==undefined){OPT.mus=!!d.mus;air()}
- if(d.opt)effets(prendre(d.opt));if(d.photos!==undefined)PHOTOS=!!d.photos;if(d.fant!==undefined)FANT=Number.isFinite(d.fant)?Math.max(0,Math.min(1,d.fant))*LG:null;if(d.essai&&pret&&!vol&&!essai){OPT.qual='auto';essayer()}
+ if(d.opt){const K=prendre(d.opt);effets(K);if(K.includes('fov'))cadrer()}if(d.dort!==undefined){DORT=!!d.dort}if(d.photos!==undefined)PHOTOS=!!d.photos;if(d.fant!==undefined)FANT=Number.isFinite(d.fant)?Math.max(0,Math.min(1,d.fant))*LG:null;if(d.essai&&pret&&!vol&&!essai){OPT.qual='auto';essayer()}
  if(d.plan!==undefined){const p=d.plan,f=$('f_plan');f.classList.toggle('vu',!!p);if(p)['--pg','--ph','--pl','--pt','--pa'].forEach((n,i)=>f.style.setProperty(n,i<4?+p[i]+'px':+p[i]));tmi=0;mini()}
  if(d.vue&&VUES.some(v=>v[0]===d.vue))OPT.vue=d.vue;if(Number.isFinite(d.tapis)&&LG>1){ORD.s=Math.max(0,Math.min(1,d.tapis))*LG;ORD.v=Math.max(0,Math.min(25,+d.v||0))/3.6;ORD.on=!!d.on;ORD.t=performance.now();if(!volFait&&pret){volFait=true;if(OPT.survol&&!ORD.on&&ORD.s<30&&!calme)survoler()}}});
 if(TAPIS)addEventListener('pointerdown',()=>versAppli({touche:1}),true);
@@ -321,7 +322,8 @@ function fiche(p){$('ftitre').textContent=p.n;const L=DITS.map(d=>[Math.abs(d.s-
 
 // ---- image ----
 let ratio=RAT,ox=1e9,oz=0,horl=0;
-function cadrer(){const w=innerWidth,h=innerHeight;ratio=ratioVoulu();rendu.setPixelRatio(ratio);rendu.setSize(w,h,false);cam.aspect=w/h;cam.fov=w<h?74:62;cam.updateProjectionMatrix();profil(true)}
+function cadrer(){const w=innerWidth,h=innerHeight;ratio=ratioVoulu();rendu.setPixelRatio(ratio);rendu.setSize(w,h,false);cam.aspect=w/h;cam.fov=OPT.fov>=30?OPT.fov:w<h?74:62;   // champ vertical en degrés ; 0 : selon la forme de l'écran
+ cam.updateProjectionMatrix();profil(true)}
 addEventListener('resize',cadrer);
 const V={x:0,y:0,z:0};
 function dessiner(dt=0){horl+=dt;temps.value=horl%2000;let cap=o.cap+dC,inc=o.inc+dI;V.x=o.x;V.y=o.y+1.68;V.z=o.z;
@@ -338,8 +340,8 @@ let roul=0,imgs=1,tl=0,av=0,tm=0,tmi=0,moy=20,tq=0,rate2=0,vuV=0;
 let ipsN=0,ipsT=0;
 function pas(t){if(OPT.bat&&t-av<31)return;const reel=t-av;if(OPT.ips&&reel>0&&reel<1000){ipsN++;ipsT+=reel;if(ipsT>700){$('f_ips').textContent=Math.round(ipsN*1000/ipsT)+' images/s, '+(GPU?'WebGPU':'WebGL')+', '+rendu.domElement.width+' x '+rendu.domElement.height;ipsN=ipsT=0}}const dt=Math.max(0,Math.min(.1,reel/1000||.016));av=t;let bouge=false;
  if(!pret||ouvert())return;
- if(vol){vol.t+=dt;if(vol.t>=9.2)arreterVol()}if(TAPIS&&!tenu)suivreTapis(dt);const sA=sG;
- if(guide&&!tenu){if(!TAPIS){let v=VB*vit*facteur(penteA(sG),kmh(),OPT.adapt);const l=lieuProche();if(OPT.ralenti&&!SEA?.actif&&vit<=3&&l&&l.d<45)v*=.55+.45*l.d/45;v*=SEA?.facteur??1;vG+=(v-vG)*Math.min(1,dt*1.6)}sG=Math.max(0,Math.min(LG,sG+dt*vG));approche(sA,sG);if(!TAPIS)suivreSeance(sA,sG,dt);const[x,z]=surP(sG),c0=capP(sG),c=c0+.6*ec(capP(Math.min(LG,sG+10+vG*2.2)),c0);o.x=x;o.z=z;o.cap+=ec(c,o.cap)*Math.min(1,dt*(1.1+.4*vG));regardLieu(dt);o.inc+=(.07-o.inc)*dt;
+ if(vol){vol.t+=dt;if(vol.t>=9.2)arreterVol()}const dtv=TAPIS?Math.max(0,Math.min(1,reel/1000||.016)):dt;if(TAPIS&&!tenu)suivreTapis(dtv);const sA=sG;   // dtv : sur un appareil lent, la vue garde la vitesse du tapis
+ if(guide&&!tenu){if(!TAPIS){let v=VB*vit*facteur(penteA(sG),kmh(),OPT.adapt);const l=lieuProche();if(OPT.ralenti&&!SEA?.actif&&vit<=3&&l&&l.d<45)v*=.55+.45*l.d/45;v*=SEA?.facteur??1;vG+=(v-vG)*Math.min(1,dt*1.6)}sG=Math.max(0,Math.min(LG,sG+dtv*vG));approche(sA,sG);if(!TAPIS)suivreSeance(sA,sG,dt);const[x,z]=surP(sG),c0=capP(sG),c=c0+.6*ec(capP(Math.min(LG,sG+10+vG*2.2)),c0);o.x=x;o.z=z;o.cap+=ec(c,o.cap)*Math.min(1,dt*(1.1+.4*vG));regardLieu(dt);o.inc+=(.07-o.inc)*dt;
   if(pid===null&&t-rep>3500){dC=ec(dC,0);dC*=1-Math.min(1,dt*1.1);dI*=1-Math.min(1,dt*1.1)}
   if(dit+1<DITS.length&&sG>=DITS[dit+1].s)situer(true);if(t-tm>4000){tm=t;garde_(cle(),Math.round(sG))}
   if(sG>=LG&&!TAPIS){etatGuide(false);garde_(cle(),0);trajetFini()}bouge=true}
@@ -348,7 +350,9 @@ function pas(t){if(OPT.bat&&t-av<31)return;const reel=t-av;if(OPT.ips&&reel>0&&r
   else if(but){const dx=but.x-o.x,dz=but.z-o.z,l=Math.hypot(dx,dz),m=Math.min(l,4*dt);if(l<.15||!bouger(dx/l*m,dz/l*m)||t-but.t>20000)but=null;bouge=true}}
  const y=guide?altR(sG):alt(o.x,o.z,o.y);o.y+=(y-o.y)*Math.min(1,dt*8*(guide?Math.max(1,vit*.7):1));profil();if(t-tmi>(OPT.plan==='tourne'?90:250)){tmi=t;if(!BO.classList.contains('cache'))mini()}
  if(t-tl>400){tl=t;const n=voisin();if(n!==nomA){nomA=n;$('lieu').textContent=n}$('gvit').textContent=fr((guide?vG*3.6:0).toFixed(1));const pc=PARCS.some(p=>dedans(p[1],o.x,o.z));ambianceSonore(.4,{parc:pc||!!C.nat,eau:presEau(),jet:jetProche(),auto:autoProche.d<55?autoProche:null,cris:cris(pc),x:o.x,y:o.y,z:o.z,pluie:AMB.plu,neige:AMB.nei,nuit:AMB.nui>.9})}
+ if(DORT){cam.position.set(o.x,o.y+1.68,o.z);cam.rotation.set(0,-o.cap,0,'YXZ')}
  ecouter(cam.position.x,cam.position.y,cam.position.z,-cam.rotation.y,dt);ambianceSonore.pas?.(dt,guide?Math.min(12,vG*3.6):but?4:0)
+ if(DORT)return;
  // fluidité : descendre d'un cran si l'appareil peine, remonter s'il a de la marge
  if(essai&&!vol)suivreEssai(reel);else if(reel<400&&!vol&&OPT.qual==='auto'){moy=moy*.96+reel*.04;tq+=reel;if(tq>3500){if(moy>(OPT.bat?46:34)){if(niv>1&&reduit>.8){reduit*=.8;qualite(niv)}else if(niv>1){rate2++;qualite(niv-1)}else if(reduit>.62){reduit*=.8;qualite(niv)}else if(niv>0){reduit=1;qualite(0)}cadrer();tq=0;moy=20}else if(moy<18.5&&tq>9000&&niv<2&&!rate2&&reduit===1){qualite(niv+1);cadrer();tq=0}}}
  avancerJour(dt);dessiner(dt)}

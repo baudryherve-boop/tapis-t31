@@ -11,7 +11,7 @@ const L = X.L, RACINE = document.documentElement, CORPS = document.body;
 const GRILLE = {c:[24,25], p:[12,26], l:[28,13]}; // colonnes et lignes : c presque carré (tablette), p debout (téléphone), l couché (téléphone, télé)
 const FNOM = {c:'tablette', p:'téléphone debout', l:'écran couché'};
 // nom, taille minimale et taille à l'ajout, en cases
-const FEN = {etape:['Étape en cours',[3,3],[5,6]], vit:['Vitesse',[2,1],[4,3]], inc:['Pente',[2,1],[4,3]], hr:['Cardio',[2,1],[4,3]], dist:['Distance',[2,1],[4,3]], temps:['Temps restant',[2,1],[4,3]], profil:['Dénivelé du parcours',[5,1],[10,2]], tapis:['Vitesse et pente + / −',[4,2],[10,2]], cmd:['Commandes',[4,2],[10,2]], outils:['Outils',[2,2],[8,2]], plan:['Plan',[3,3],[5,5]], lieu:['Nom du lieu',[4,1],[7,2]], photo:['Photo du lieu',[3,3],[5,5]], kcal:['Calories',[2,1],[4,2]], dplus:['Dénivelé gravi',[2,1],[4,2]], allure:['Allure en min/km',[2,1],[4,2]], fant:['Écart avec le fantôme',[2,1],[4,2]], heure:['Heure',[2,1],[4,2]], mus:['Musique ou radio',[4,1],[7,2]]};
+const FEN = {etape:['Étape en cours',[3,3],[5,6]], vit:['Vitesse',[2,1],[4,3]], inc:['Pente',[2,1],[4,3]], hr:['Cardio',[2,1],[4,3]], dist:['Distance',[2,1],[4,3]], temps:['Temps restant',[2,1],[4,3]], profil:['Dénivelé du parcours',[5,1],[10,2]], tapis:['Vitesse et pente + / −',[4,2],[10,2]], cmd:['Commandes',[4,2],[10,2]], outils:['Outils',[3,2],[8,2]], plan:['Plan',[3,3],[5,5]], lieu:['Nom du lieu',[4,1],[7,2]], photo:['Photo du lieu',[3,3],[5,5]], kcal:['Calories',[2,1],[4,2]], dplus:['Dénivelé gravi',[2,1],[4,2]], allure:['Allure en min/km',[2,1],[4,2]], fant:['Écart avec le fantôme',[2,1],[4,2]], heure:['Heure',[2,1],[4,2]], mus:['Musique ou radio',[4,1],[7,2]]};
 const FIXES = ['cmd','outils']; // jamais retirées : on doit toujours pouvoir arrêter le tapis et retrouver les réglages
 const PRE = {
   chiffres:{n:'Gros chiffres',
@@ -32,19 +32,21 @@ const PRE = {
     l:{outils:[0,0,9,2],etape:[21,0,7,4],vit:[21,4,4,2],inc:[25,4,3,2],hr:[21,6,4,2],dist:[25,6,3,2],tapis:[21,8,7,2],cmd:[21,10,7,3],plan:[0,9,4,4],profil:[4,11,17,2]}}};
 const depart = () => ({a:0, op:85, verrou:false, d:['chiffres','tableau','cinema'].map(pre => ({n:PRE[pre].n, pre, D:{}, T:{}}))});
 const P = () => { const s = X.S.settings; if (!s.pe || !Array.isArray(s.pe.d) || s.pe.d.length !== 3) s.pe = depart(); return s.pe; };
-let fmt = 'c', barres = false, mod = false, on = null, volet = false, rub = 'Image', g = null, muet = 0, passe = [], tEf = 0, tPh = 0, lieux = [], airs = [['lieu','Selon le lieu']], place = '', prevu = '';
+let fmt = 'c', barres = false, mod = false, on = null, volet = false, rub = 'Image', g = null, muet = 0, passe = [], tPh = 0, lieux = [], airs = [['lieu','Selon le lieu']], place = '', prevu = '';
 const D = () => P().d[P().a], disp = () => D().D[fmt] || PRE[D().pre][fmt], propre = () => D().D[fmt] = D().D[fmt] || cp(disp());
 const actif = () => !!$('#pez'), alpha = k => 1 - (D().T[fmt + k] ?? P().op)/100;
 
 /* ---------- dessin ---------- */
 const IC = {vue:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', son:'<path d="M4 9v6h4l5 4V5L8 9zM17 8a6 6 0 0 1 0 8"/>', fen:'<rect x="3" y="4" width="8" height="7" rx="1"/><rect x="13" y="4" width="8" height="7" rx="1"/><rect x="3" y="13" width="18" height="7" rx="1"/>', reg:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>', x:'<path d="M5 5l14 14M19 5L5 19"/>', plein:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>', cadenas:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'};
+IC.car = '<path d="M9 4 3 6.500v13.500l6-2.500 6 2.500 6-2.500V4l-6 2.500zM9 4v13.500M15 6.500V20"/>'; IC.vue3 = '<path d="M12 3 4 7.500v9L12 21l8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/>';
 const ic = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>`;
+const pst = q => `<i class="pst" data-l="${q}"></i>`; // pastille de connexion : tapis ou cardio
 const metr = (n, id, u, id2) => `<small>${n}</small><strong><span id="${id}">–</span>${u ? `<i>${u}</i>` : ''}</strong>${id2 ? `<small class="s" id="${id2}"></small>` : ''}`;
 const CONTENU = {
   etape: () => `<svg viewBox="0 0 220 220" class="ring" aria-hidden="true"><circle cx="110" cy="110" r="98" class="ring-bg"/><circle cx="110" cy="110" r="98" class="ring-fg" id="rfg" transform="rotate(-90 110 110)"/><circle r="11" id="rdot" cx="110" cy="12"/>
     <text x="110" y="74" text-anchor="middle" class="ring-sm" id="rstep"></text><text x="110" y="128" text-anchor="middle" class="ring-big" id="rrem"></text><text x="110" y="162" text-anchor="middle" class="ring-sm" id="rtot"></text></svg><small><b id="llabel"></b><br><span id="lnext"></span></small>`,
-  vit: () => metr('Vitesse', 'mv', 'km/h', 'mvt'), inc: () => metr('Pente', 'mi', '%', 'mit'),
-  hr: () => metr('Cardio', 'mh', 'bpm', 'mht') + '<span class="zonestrip"><i class="z1"></i><i class="z2"></i><i class="z3"></i><i class="z4"></i><i class="z5"></i><b id="mhz"></b></span>',
+  vit: () => metr(pst('tapis') + 'Vitesse', 'mv', 'km/h', 'mvt'), inc: () => metr(pst('tapis') + 'Pente', 'mi', '%', 'mit'),
+  hr: () => metr(pst('cardio') + 'Cardio', 'mh', 'bpm', 'mht') + '<span class="zonestrip"><i class="z1"></i><i class="z2"></i><i class="z3"></i><i class="z4"></i><i class="z5"></i><b id="mhz"></b></span>',
   dist: () => metr('Distance', 'md', 'km', 'pdist'), temps: () => metr('Temps restant', 'ptemps', '', 'parr'),
   kcal: () => metr('Calories', 'pkcal', 'kcal'), dplus: () => metr('Dénivelé gravi', 'pdp', 'm', 'pdps'), allure: () => metr('Allure', 'pall', 'min/km'),
   fant: () => metr('Fantôme', 'pfan', 's', 'pfans'), heure: () => metr('Heure', 'pheure', ''),
@@ -52,7 +54,7 @@ const CONTENU = {
   photo: () => '<img id="pph" alt="" hidden><small id="pphs">Photo des lieux</small>', plan: () => '', profil: () => profil(),
   tapis: () => `<div class="bt adj">${[['v-','− 0,5','km/h'],['v+','+ 0,5','km/h'],['i-','− 1','% pente'],['i+','+ 1','% pente']].map(x => `<button data-a="${x[0]}">${x[1]}<small>${x[2]}</small></button>`).join('')}</div>`,
   cmd: () => `<div class="bt"><button class="go" id="lplay"></button><button id="lskip">Suivante</button><button class="fin" id="lstop">Terminer</button><button id="lmic" class="micro" aria-pressed="false" aria-label="Commande vocale">${ic('mic')}</button></div>`,
-  outils: () => `<div class="bt">${[['vue','Vue'],['son','Son'],['fen','Fenêtres'],['reg','Réglages'],['x','Quitter']].map(x => `<button data-o="${x[0]}">${ic(x[0])}<span>${x[1]}</span></button>`).join('')}</div>`};
+  outils: () => `<div class="bt">${[['vue','Vue'], ...(X.wk() ? [['car','Carte']] : []),['son','Son'],['fen','Fenêtres'],['reg','Réglages'],['x','Quitter']].map(x => `<button data-o="${x[0]}">${ic(x[0])}<span>${x[1]}</span></button>`).join('')}</div>`};
 /* profil complet, dessiné une fois ; seule la position change ensuite */
 function profil(){
   const s = L.sess.gpx; if (!s) return `<svg class="sprof" id="sprof" viewBox="0 0 300 56" preserveAspectRatio="none" aria-hidden="true">${X.ringBg()}</svg>`;
@@ -61,10 +63,10 @@ function profil(){
   return `<svg class="g" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,100 ${l} 1000,100" fill="#4fc1c6" opacity=".35"/><polyline points="${l}" fill="none" stroke="#4fc1c6" stroke-width="2.5" vector-effect="non-scaling-stroke"/>${segs}<rect id="pfait" height="100" width="0" fill="#f7e463" opacity=".22"/><path id="pgh" d="" stroke="#fff" stroke-width="2" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/><path id="pici" d="" stroke="#f7e463" stroke-width="3" vector-effect="non-scaling-stroke"/></svg><small class="alt">${Math.round(b)} m</small>`;
 }
 function html(){
-  return `<div class="live gfs pe" id="lfit"><div id="gmap" class="gmapfs"></div>
+  return `<div class="live gfs pe" id="lfit"><div id="gmap" class="gmapfs"></div><div id="gcarte" class="gmapfs" hidden></div>
     <div class="pez" id="pez"><div class="gr"></div>${Object.keys(FEN).map(k => `<div class="pf k_${k}" data-k="${k}" role="group" aria-label="${FEN[k][0]}"${k === 'etape' ? ' id="lnow"' : ''} hidden><div class="b">${CONTENU[k]()}</div><button class="x" data-x="${k}" aria-label="Retirer la fenêtre ${FEN[k][0]}"></button><u></u></div>`).join('')}</div>
     <div hidden><span id="lstepn"></span><span id="mk"></span><button id="llock"></button><button id="lsteplist"></button><svg><g id="sdeck"></g></svg></div>
-    <figure id="pevue" hidden><img alt=""><figcaption></figcaption></figure>
+    <button id="gfollow" hidden>Recentrer la carte</button><figure id="pevue" hidden><img alt=""><figcaption></figcaption></figure>
     <p class="gtxt" id="gtxt" role="status" hidden></p><small id="vheard" aria-live="polite"></small>
     <div id="pebar" hidden></div><section id="pepan" aria-label="Réglages de la balade" hidden></section>
     <div class="lock" id="lockov" hidden><div class="lockbox">${ic('cadenas')}<p>Écran verrouillé</p><button class="primary" id="lkplay"></button><button class="hold" id="lkopen"><i></i><span>Maintenir pour déverrouiller</span></button></div></div></div>`;
@@ -81,26 +83,37 @@ function poser(){
 }
 function plan(){
   const d = document.querySelector('#pez .k_plan .b'), m = $('#gmap'); if (!d || !m) return; let p = null;
-  if (disp().plan) { const a = d.getBoundingClientRect(), b = m.getBoundingClientRect(); p = [a.left - b.left, a.top - b.top, a.width, a.height].map(Math.round).concat(alpha('plan')); }
-  const j = JSON.stringify(p); if (j !== prevu && X.poste({plan:p})) prevu = j;
+  if (disp().plan && !X.enCarte()) { const a = d.getBoundingClientRect(), b = m.getBoundingClientRect(); p = [a.left - b.left, a.top - b.top, a.width, a.height].map(Math.round).concat(alpha('plan')); }
+  const j = JSON.stringify(p); if (j !== prevu && X.poste({plan:p})) prevu = j; planCarte();
+}
+/* en mode carte, la fenêtre « Plan » est dessinée ici, avec les mêmes réglages que sur la vue 3D (orientation, largeur) */
+let planCle = '';
+function planCarte(){
+  const d = document.querySelector('#pez .k_plan .b'); if (!d) return; const t = disp().plan && X.enCarte() && X.traj(), w = d.clientWidth, h = d.clientHeight;
+  if (!t || !w) { if (planCle) { planCle = ''; d.innerHTML = ''; } return; }
+  const o = X.WS(), p0 = t.pts[0], kx = 111320*Math.cos(p0[0]*Math.PI/180), M = p => [(p[1] - p0[1])*kx, (p0[0] - p[0])*110540], cle = [t.walk || t.rid, t.off || 0, w, h, o.plan].join(), km = X.walkKm(), ici = M(X.eleAt(t.pts, km));
+  if (cle !== planCle) { planCle = cle; const l = t.pts.map(p => M(p).map(v => v.toFixed(1)).join()).join(' ');
+    d.innerHTML = `<svg class="g" viewBox="0 0 ${w} ${h}" aria-hidden="true"><g fill="none" stroke-linejoin="round" stroke-linecap="round"><polyline points="${l}" stroke="#0b1433" stroke-width="7" vector-effect="non-scaling-stroke"/><polyline points="${l}" stroke="#4fc1c6" stroke-width="4" vector-effect="non-scaling-stroke"/><polyline class="fait" stroke="#f7e463" stroke-width="4" vector-effect="non-scaling-stroke"/></g><path d="M0-10 6.300 6.600 0 3.400-6.300 6.600z" fill="#e8452c" stroke="#fff" stroke-width="2"/></svg>`; }
+  const s = d.firstChild, G = s.children[0], a = M(X.eleAt(t.pts, Math.max(0, km - .02))), b = M(X.eleAt(t.pts, Math.min(t.km, km + .04))), cap = Math.atan2(b[0] - a[0], a[1] - b[1])*180/Math.PI;
+  G.children[2].setAttribute('points', t.pts.filter(p => p[3] <= km).map(M).concat([ici]).map(q => q.map(v => v.toFixed(1)).join()).join(' '));
+  if (o.plan === 'entier') { const m = t.pts.map(M), xs = m.map(q => q[0]), ys = m.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), k = Math.min((w - 24)/(x1 - x0 || 1), (h - 24)/(y1 - y0 || 1)), tx = w/2 - (x0 + x1)/2*k, ty = h/2 - (y0 + y1)/2*k;
+    G.setAttribute('transform', `translate(${tx} ${ty}) scale(${k})`); s.children[1].setAttribute('transform', `translate(${tx + ici[0]*k} ${ty + ici[1]*k}) rotate(${cap})`); return; }
+  const k = w/o.zoom, T = o.plan === 'tourne', cy = T ? h*.66 : h/2;
+  G.setAttribute('transform', `translate(${w/2} ${cy}) rotate(${T ? -cap : 0}) scale(${k}) translate(${-ici[0]} ${-ici[1]})`); s.children[1].setAttribute('transform', `translate(${w/2} ${cy}) rotate(${T ? 0 : cap})`);
 }
 const txt = (id, t) => { const e = $('#' + id); if (e && e.textContent !== t) e.textContent = t; };
 /* une fois par seconde, après drawLive */
 function dessine(){
-  if (!actif()) return; const v = X.curV(), G = L.sess.gpx, T = G || L.sess.decor, km = X.walkKm(), rem = X.totalRem(), o = X.WS(), gi = o.fant ? X.ghostInfo() : null, d = new Date(), hm = x => `${x.getHours()}:${String(x.getMinutes()).padStart(2, '0')}`;
-  txt('mv', nb(v.toFixed(1))); txt('mvt', nb($('#mvt').textContent)); txt('mht', $('#mht').textContent.replace('zone visée', 'zone')); txt('lnext', nb($('#lnext').textContent)); txt('md', nb(L.dist.toFixed(2))); txt('pdist', `sur ${nb(X.r1(G ? G.km : L.sess.decor.km))} km`);
-  txt('ptemps', X.fmin(rem)); txt('parr', 'arrivée ' + hm(new Date(+d + rem*1000))); txt('pheure', hm(d)); txt('pkcal', String(Math.round(L.kcal))); txt('pdp', String(Math.round(L.elev || 0))); txt('pdps', G ? `sur ${G.dplus} m` : '');
+  if (!actif()) return; const v = X.curV(), G = L.sess.gpx, T = G || L.sess.decor, co = X.liens(), km = X.walkKm(), rem = X.totalRem(), o = X.WS(), gi = o.fant ? X.ghostInfo() : null, d = new Date(), hm = x => `${x.getHours()}:${String(x.getMinutes()).padStart(2, '0')}`;
+  txt('mv', nb(v.toFixed(1))); txt('mvt', nb($('#mvt').textContent)); txt('mht', $('#mht').textContent.replace('zone visée', 'zone')); txt('lnext', nb($('#lnext').textContent)); txt('md', nb(L.dist.toFixed(2))); txt('pdist', `sur ${nb(X.r1(T.km))} km`);
+  document.querySelectorAll('#pez .pst').forEach(e => { const ok = co[e.dataset.l], n = e.dataset.l === 'tapis' ? 'Tapis' : 'Cardio', f = e.closest('.pf'); if (e.dataset.ok === String(ok)) return; e.dataset.ok = ok; e.title = `${n} ${ok ? 'connecté' : 'non connecté'}`; f.classList.toggle('deco', !ok); f.setAttribute('aria-label', `${FEN[f.dataset.k][0]}, ${n.toLowerCase()} ${ok ? 'connecté' : 'non connecté, toucher pour connecter'}`); });
+  txt('ptemps', X.fh(rem)); txt('parr', 'arrivée ' + hm(new Date(+d + rem*1000))); txt('pheure', hm(d)); txt('pkcal', String(Math.round(L.kcal))); txt('pdp', String(Math.round(L.elev || 0))); txt('pdps', G ? `sur ${G.dplus} m` : '');
   txt('pall', v > .5 ? X.fmin(3600/v) : '–'); txt('pfan', gi && gi.gapS != null ? (gi.gapS >= 0 ? '+' : '−') + Math.abs(gi.gapS) : '–'); txt('pfans', !o.fant ? 'désactivé' : !gi ? 'pas de record' : gi.gapS >= 0 ? 'vous êtes devant' : 'il est devant');
   const m = km*1000 + (G && G.off || 0)*1000, pres = lieux.find(l => Math.abs(l[1] - m) < 60), suiv = lieux.find(l => l[1] > m), k = nb((m/1000).toFixed(1));
   txt('plieu', pres ? pres[0] : suiv ? suiv[0] : T.name); txt('plieus', pres ? `vous y êtes, km ${k}` : suiv ? `dans ${suiv[1] - m > 950 ? nb(((suiv[1] - m)/1000).toFixed(1)) + ' km' : Math.max(10, Math.round((suiv[1] - m)/10)*10) + ' m'}` : `km ${k}`);
-  const R = X.radioNom(); txt('pmust', R ? 'Radio en direct' : 'Musique'); txt('pmus', R || (!o.mus ? 'Coupée' : o.air === 'lieu' ? 'Air de ce lieu' : (airs.find(a => a[0] === o.air) || airs[0])[1]));
+  const R = X.radioNom(); txt('pmust', R ? 'Radio en direct' : 'Musique'); txt('pmus', R || (!o.mus || !X.wk() ? 'Coupée' : o.air === 'lieu' ? 'Air de ce lieu' : (airs.find(a => a[0] === o.air) || airs[0])[1]));
   if (G && $('#pfait')) { const x = km/(G.km || 1)*1000; $('#pfait').setAttribute('width', x); $('#pici').setAttribute('d', `M${x} 0V100`); $('#pgh').setAttribute('d', gi ? `M${gi.km/(G.km || 1)*1000} 0V100` : ''); }
-  if (!L.running) montrer(); else if (!tEf) montrer();
-}
-/* en marche, Outils et + / − s'effacent au bout de 5 secondes ; Pause et Terminer restent */
-function montrer(){
-  clearTimeout(tEf); tEf = 0; const z = $('#pez'); if (!z) return; z.classList.remove('efface');
-  if (L.running && !mod && !volet) tEf = setTimeout(() => { if (L.running && !mod && !volet && $('#pez')) $('#pez').classList.add('efface'); }, 5000);
+  planCarte();
 }
 function photo(p){
   const f = !!disp().photo, im = f ? $('#pph') : $('#pevue').querySelector('img'), leg = f ? $('#pphs') : $('#pevue').querySelector('figcaption'), sec = borne(+p.s || 7, 3, 30);
@@ -117,10 +130,11 @@ function plein(v){ // v : cacher ou non les barres du téléphone, ou celles du 
 function etat(){ // l'écran Séance d'une balade est affiché, ou non
   const a = actif() && L.on && (location.hash === '#live'), f = a && !barres, avant = CORPS.classList.contains('pe');
   CORPS.classList.toggle('pe', f); CORPS.classList.toggle('peb', a && barres); if (avant !== f) plein(f);
-  if (!a) { mod = volet = false; clearTimeout(tEf); tEf = 0; }
+  if (!a) mod = volet = false;
   if (!L.on) { const v = $('#gmap iframe'); if (v) v.remove(); } // séance finie : la vue 3D ne doit plus rien calculer
   const b = document.querySelector('[data-o=x]'); if (b) b.innerHTML = barres ? ic('plein') + '<span>Plein écran</span>' : ic('x') + '<span>Quitter</span>';
 }
+const outils = () => { const b = document.querySelector('[data-o=car]'), c = X.enCarte(); if (b) b.innerHTML = ic(c ? 'vue3' : 'car') + `<span>${c ? 'Vue 3D' : 'Carte'}</span>`; };
 function basculeBarres(){ barres = !barres; volet = mod = false; pan(); barre(); etat(); X.fitLive(); }
 
 /* ---------- modification des fenêtres ---------- */
@@ -138,7 +152,7 @@ function bascule(k){
   garde();
 }
 function redim(k, s){ if (!k || !disp()[k]) return; memoriser(); const p = propre()[k], [C, R] = GRILLE[fmt], m = FEN[k][1]; p[2] = borne(p[2] + s, m[0], C - p[0]); p[3] = borne(p[3] + s, m[1], R - p[1]); garde(); }
-function modifier(v){ if (v && P().verrou) return X.toast('Les fenêtres sont verrouillées : voir Réglages, Fenêtres.'); mod = v; on = null; passe = []; volet = false; pan(); poser(); barre(true); montrer(); }
+function modifier(v){ if (v && P().verrou) return X.toast('Les fenêtres sont verrouillées : voir Réglages, Fenêtres.'); mod = v; on = null; passe = []; volet = false; pan(); poser(); barre(true); }
 function barre(neuve){
   const b = $('#pebar'); if (!b) return; b.hidden = !mod; if (!mod) return; const l = disp(), y = b.scrollTop;
   if (neuve) { b.style.left = b.style.top = ''; b.classList.remove('plie'); }
@@ -174,37 +188,43 @@ const AMBS = [['jour','Après-midi'],['soir','Fin de journée'],['nuit','Nuit'],
 // clé, rubrique, nom, genre (liste, true = case, PC = curseur, 'date', 'bouton'), précision, condition
 const OPTS = [
  ['amb','Image','Heure et météo',AMBS], ['date','Image','Date et heure','date','à l\'horloge du lieu',o => o.amb === 'date'], ['meteo','Image','Météo réelle du lieu',true,'avec internet, au prochain départ',o => o.amb === 'lieu'], ['met','Image','Météo',[['clair','Dégagée'],['pluie','Pluie'],['neige','Neige']],'',o => auto(o) && !(o.meteo && o.amb === 'lieu')], ['jourv','Image','Le jour avance',[['non','Non'],['quatre','4 heures par heure de marche'],['trajet','De l\'aube au soir sur le trajet']],'',auto],
- ['sais','Image','Saison',[['automne','Automne'],['hiver','Hiver'],['printemps','Printemps'],['ete','Été']],'',o => !auto(o)], ['vue','Image','Vue',X.WVUES], ['dvoit','Image','Voitures',PC(0,200,10,' %')], ['dpiet','Image','Passants',PC(0,200,10,' %')], ['faune','Image','Animaux',true],
- ['qual','Qualité','Qualité de l\'image',[['auto','Automatique'],['max','Maximale'],['eq','Équilibrée'],['eco','Légère'], ['perso','Personnalisée']],'choisissez un niveau, ou réglez les curseurs plus bas'], ['essai','Qualité','Régler selon l\'appareil','bouton','Essayer'], ['bat','Qualité','Économie de batterie',true,'30 images par seconde'], ['ips','Qualité','Afficher les images par seconde',true,'60 : très fluide, 30 : correct'], ['fins','Qualité','','fins'],
+ ['sais','Image','Saison',[['automne','Automne'],['hiver','Hiver'],['printemps','Printemps'],['ete','Été']],'',o => !auto(o)], ['vue','Image','Vue',X.WVUES], ['fov','Image','','fov'], ['dvoit','Image','Voitures',PC(0,200,10,' %')], ['dpiet','Image','Passants',PC(0,200,10,' %')], ['faune','Image','Animaux',true],
+ ['qual','Rendu 3D','Qualité de l\'image',[['auto','Automatique'],['max','Maximale'],['eq','Équilibrée'],['eco','Légère'], ['perso','Personnalisée']],'choisissez un niveau, ou réglez les curseurs'], ['fins','Rendu 3D','','fins'], ['essai','Rendu 3D','Régler selon l\'appareil','bouton','Essayer'], ['bat','Rendu 3D','Économie de batterie',true,'30 images par seconde'], ['ips','Rendu 3D','Afficher les images par seconde',true,'60 : très fluide, 30 : correct'],
  ['v','Marche','Allure',ALL,'c\'est la vitesse demandée au tapis',() => !!L.sess.gpx], ['vp','Marche','Allure personnelle',PC(2,12,.1,' km/h'),'',() => !!L.sess.gpx], ['adapt','Marche','Effet de la pente',[['effort','Effort constant'],['rando','Randonneur'],['aucun','Aucun']],'le tapis ralentit dans les montées, et s\'incline',() => !!L.sess.gpx], ['allure','Marche','','allure'],
  ['pas','Marche','Balancement du pas',PC(0,100,10,' %')], ['ralenti','Marche','Regarder les monuments',true,'la vue se tourne vers le lieu, le tapis garde sa vitesse'],
  ['trajets','Visite','Changer de trajet','bouton','Trajets'], ['survol','Visite','Survol au départ',true,'avant que le tapis ne démarre'], ['voix','Visite','Voix',true,'lieux et passages'], ['fant','Visite','Fantôme',true,'votre meilleur passage sur ce trajet'], ['seances','Visite','Séance fractionnée','bouton','Mes séances','vos séances Coach T31, la balade en décor'],
  ['photo','Visite','Photo des lieux',true,'avec internet'], ['photot','Visite','Durée de la photo',PC(3,20,1,' s')], ['photod','Visite','Elle apparaît avant',PC(50,400,25,' m')], ['but','Visite','Étape du jour',[[0,'Tout le trajet'],[1,'1 km'],[2,'2 km'],[3,'3 km'],[4,'4 km']],'au prochain départ ; au bout, le tapis ralentit puis s\'arrête'], ['gpx','Visite','GPX du trajet','bouton','Enregistrer'],
  ['bruit','Son','Bruits du lieu',true], ['vol','Son','Volume des bruits',PC(10,100,5,' %')], ['mus','Son','Musique',true,'composée par l\'appli'], ['air','Son','Air',() => airs], ['vmus','Son','Volume de la musique',PC(5,100,5,' %')], ['radio','Son','Radio en direct',() => X.radios(),'avec internet ; elle coupe la musique'], ['rvol','Son','Volume de la radio',PC(5,100,5,' %')],
+ ['c_vue','Carte','Afficher',[['non','La vue 3D'],['oui','La carte']]], ['c_mode','Carte','Carte',[['3d','En relief'],['2d','À plat']]], ['c_relief','Carte','Relief',X.RELIEFS.map(v => [v, '×' + nb(v)]),'',() => X.GS().mode === '3d'], ['c_base','Carte','Fond de carte',Object.entries(X.BASES).map(([k, b]) => [k, b.n]),'IGN ne couvre que la France'], ['centre','Carte','Carte déplacée au doigt','bouton','Recentrer'],
  ['plan','Plan','Orientation',[['tourne','Tourne avec vous'],['nord','Nord en haut'],['entier','Trajet entier']]], ['zoom','Plan','Largeur visible',PC(200,2000,100,' m')],
- ['fenetres','Fenêtres','','fenetres'], ['seance','Séance','','seance']], RUB = [...new Set(OPTS.map(o => o[1]))];
-const VERSVUE = ['amb','date','met','jourv','sais','vue','dvoit','dpiet','faune','qual','ips','bat','pas','ralenti','photo','photot','photod','vol','air','vmus','plan','zoom']; // appliqués tout de suite dans la vue 3D
+ ['fenetres','Fenêtres','','fenetres'], ['seance','Séance','','seance']], LIBRES = ['fant','radio','rvol','c_mode','c_relief','c_base','centre','plan','zoom','fenetres','seance']; // réglages d'un parcours GPX importé, qui n'a pas de vue 3D
+const opts = () => X.wk() ? OPTS : OPTS.filter(o => LIBRES.includes(o[0])), RUBS = () => [...new Set(opts().map(o => o[1]))];
+const valeur = (o, k) => k === 'c_vue' ? (X.enCarte() ? 'oui' : 'non') : k.startsWith('c_') ? X.GS()[k.slice(2)] : o[k];
+const champ = o => o.fov || ($('#lfit').clientWidth < $('#lfit').clientHeight ? 74 : 62); // sans réglage, la vue 3D choisit selon la forme de l'écran
+const VERSVUE = ['amb','date','met','jourv','sais','vue','dvoit','dpiet','faune','fov','qual','ips','bat','pas','ralenti','photo','photot','photod','vol','air','vmus','plan','zoom']; // appliqués tout de suite dans la vue 3D
 function pan(){
-  const d = $('#pepan'); if (!d) return; d.hidden = !volet; if (!volet) return; const o = X.WS(), y = d.dataset.r === rub ? d.scrollTop : 0; d.dataset.r = rub;
+  const d = $('#pepan'); if (!d) return; d.hidden = !volet; if (!volet) return; const RUB = RUBS(); if (!RUB.includes(rub)) rub = RUB[0]; const o = X.WS(), y = d.dataset.r === rub ? d.scrollTop : 0; d.dataset.r = rub;
   const ligne = ([k, , n, t, aide, si]) => { if (si && typeof si === 'function' && !si(o)) return ''; const lab = x => `<span>${x}${aide && t !== 'bouton' ? `<small>${aide}</small>` : ''}</span>`;
     if (t === 'fenetres') return `<label><span>Verrouiller<small>rien ne peut être déplacé</small></span><input type="checkbox" data-r="verrou" ${P().verrou ? 'checked' : ''}></label><label><span>Transparence : <output>${P().op} %</output></span><input type="range" min="0" max="100" step="5" data-t="tout" value="${P().op}"></label>${choixDisp()}<div class="li" style="margin-top:12px"><button data-b="modifier" class="primary">Modifier les fenêtres</button></div>`;
-    if (t === 'seance') return '<div class="li col"><button data-b="etapes">Voir les étapes</button><button data-b="verrouiller">Verrouiller l\'écran</button><button data-b="vocales">Commandes vocales</button><button data-b="carte">' + (L.sess.gpx ? 'Carte au lieu de la vue 3D' : 'Écran classique au lieu de la vue 3D') + '</button></div>';
-    if (t === 'fins') return '<h4>Réglages fins</h4><p>Vers la droite, l\'image est plus belle. Vers la gauche, elle est plus fluide.</p>' + FINS.CURSEURS.map(([c, nom, info, a, b, s, dit, cout]) => { const v = finDe(o, c), q = [info, cout > 2 ? 'pèse beaucoup sur la fluidité' : ''].filter(Boolean).join(', ');
+    if (t === 'fov') return `<label><span>Champ de vision : <output>${champ(o)}°</output><small>petit : effet de zoom ; grand : vue large, impression d'aller plus vite</small></span><input type="range" min="40" max="100" step="1" data-r="fov" value="${champ(o)}"></label>${o.fov ? '<div class="li"><button data-b="fov0">Champ de vision d\'origine</button></div>' : ''}`;
+    if (t === 'seance') return '<div class="li col"><button data-b="lient">' + (X.liens().tapis ? 'Tapis connecté' : 'Connecter le tapis') + '</button><button data-b="lienc">' + (X.liens().cardio ? 'Cardio connecté' : 'Connecter le cardio') + '</button><button data-b="etapes">Voir les étapes</button><button data-b="verrouiller">Verrouiller l\'écran</button><button data-b="vocales">Commandes vocales</button>' + (L.sess.gpx ? '' : '<button data-b="classique">Écran classique, sans balade</button>') + '</div>';
+    if (t === 'fins') return '<h4>Plus fluide à gauche, plus beau à droite</h4>' + FINS.CURSEURS.map(([c, nom, info, a, b, s, dit, cout]) => { const v = finDe(o, c), q = [info, cout > 2 ? 'pèse beaucoup sur la fluidité' : ''].filter(Boolean).join(', ');
       return `<label><span>${nom} : <output>${dit(v)}</output>${q ? `<small>${q}</small>` : ''}</span><input type="range" min="${a}" max="${b}" step="${s}" data-r="${c}" value="${v}"></label>`; }).join('');
     if (t === 'allure') return L.sess.gpx ? `<div class="li"><button data-b="allure" class="primary" ${X.allureVoulue() ? '' : 'disabled'}>Appliquer au tapis</button></div>` : '<p>La séance choisie garde ses vitesses et ses pentes. La balade n\'est que le décor.</p>';
     if (t === 'bouton') return `<div class="ligne"><span>${n}${si && typeof si === 'string' ? `<small>${si}</small>` : ''}</span><button data-b="${k}">${aide}</button></div>`;
     if (t === true) return `<label>${lab(n)}<input type="checkbox" data-r="${k}" ${o[k] ? 'checked' : ''}></label>`;
     if (t === 'date') return `<label>${lab(n)}<input type="datetime-local" data-r="date" value="${esc(o.date)}"></label>`;
     if (t.u) { const v = k === 'vp' ? o.v : k === 'vol' ? Math.round(o.vol*100) : o[k]; return `<label><span>${n} : <output>${nb(v)}${t.u}</output></span><input type="range" min="${t.a}" max="${t.b}" step="${t.s}" data-r="${k}" value="${v}"></label>`; }
-    const l = (typeof t === 'function' ? t() : t).slice(), v = o[k]; if (k === 'v' && !l.some(x => x[0] === v)) l.push([v, `Personnelle, ${nb(v)} km/h`]);
+    const l = (typeof t === 'function' ? t() : t).slice(), v = valeur(o, k); if (k === 'v' && !l.some(x => x[0] === v)) l.push([v, `Personnelle, ${nb(v)} km/h`]);
     return `<label>${lab(n)}<select data-r="${k}">${l.map(x => `<option value="${esc(x[0])}" ${String(x[0]) === String(v) ? 'selected' : ''}>${esc(x[1])}</option>`).join('')}</select></label>`; };
-  d.innerHTML = `<div class="t"><b>Réglages</b><button data-b="ferme">Fermer</button></div><div class="cats">${RUB.map(r => `<button data-rub="${r}" aria-pressed="${r === rub}">${r}</button>`).join('')}</div><div class="corps">${OPTS.filter(o_ => o_[1] === rub).map(ligne).join('')}${rub === 'Image' && place ? `<p>${esc(place)}</p>` : ''}</div>`;
-  d.scrollTop = y; const c = d.querySelector('.cats'), s = c.querySelector('[aria-pressed=true]'); c.scrollLeft = s.offsetLeft - c.offsetLeft - 40;
+  d.innerHTML = `<div class="t"><b>Réglages <small>version ${X.VERSION}</small></b><button data-b="ferme">Fermer</button></div><div class="cats">${RUB.map(r => `<button data-rub="${r}" aria-pressed="${r === rub}">${r}</button>`).join('')}</div><div class="corps">${(rub === 'Image' || rub === 'Rendu 3D') && X.enCarte() ? '<p>La carte est affichée : ces réglages se verront sur la vue 3D.</p>' : ''}${opts().filter(o_ => o_[1] === rub).map(ligne).join('')}${rub === 'Image' && place ? `<p>${esc(place)}</p>` : ''}</div>`;
+  d.scrollTop = y;
 }
-function ouvre(r){ mod = false; barre(); volet = true; rub = r; poser(); pan(); montrer(); }
-function ferme(){ volet = false; pan(); montrer(); }
+function ouvre(r){ mod = false; barre(); volet = true; rub = r; poser(); pan(); }
+function ferme(){ volet = false; pan(); }
 function regle(t){ // un réglage du volet vient de changer
   const k = t.dataset.r, o = X.WS(), v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? +t.value : t.value;
+  if (k === 'c_vue') { X.carte(v === 'oui'); outils(); return; } if (k.startsWith('c_')) return X.carteRegle(k.slice(2), v);
   if (k === 'verrou') { P().verrou = v; return X.save(); }
   if (k.startsWith('q_')) { for (const c of FINS.CURSEURS) o[c[0]] = finDe(o, c[0]); o.qual = 'perso'; o[k] = v; X.save(); X.poste({opt:X.options()}); return; } // toucher un curseur passe la qualité à « Personnalisée »
   if (k === 'qual' && v === 'perso') for (const c of FINS.CURSEURS) o[c[0]] = finDe(o, c[0]);
@@ -219,17 +239,18 @@ function bouton(b){
   else if (b === 'plie') { $('#pebar').classList.toggle('plie'); barre(); } else if (b === 'moins') redim(on, -1); else if (b === 'plus') redim(on, 1); else if (b === 'ote') bascule(on);
   else if (b === 'annule') { const p = passe.pop(); if (p) { X.S.settings.pe = JSON.parse(p); on = null; garde(); } }
   else if (b === 'etapes') $('#lsteplist').click(); else if (b === 'verrouiller') { ferme(); $('#llock').click(); } else if (b === 'vocales') X.voiceHelp();
-  else if (b === 'carte') { volet = false; X.carte(); } else if (b === 'allure') { X.reallure(); X.toast('Nouvelle allure envoyée au tapis.'); pan(); }
+  else if (b === 'classique') { volet = false; X.ecranClassique(); } else if (b === 'centre') X.recentre(); else if (b === 'fov0') { X.WS().fov = 0; X.save(); X.poste({opt:X.options()}); pan(); } else if (b === 'lient' || b === 'lienc') { if (!X.liens()[b === 'lient' ? 'tapis' : 'cardio']) X.connecte(b === 'lient' ? 'tapis' : 'cardio'); } else if (b === 'allure') { X.reallure(); X.toast('Nouvelle allure envoyée au tapis.'); pan(); }
   else if (b === 'essai') { X.toast('Réglage de l\'image, dix secondes au plus.'); X.WS().qual = 'auto'; X.save(); ferme(); X.poste({essai:1}); }
   else if (b === 'gpx') X.gpx(); else if (b === 'trajets') { if (!non()) X.abandon('balades'); } else if (b === 'seances') { if (!non()) X.abandon('live'); }
 }
 
 /* ---------- gestes ---------- */
 function monte(){ // appelé après chaque affichage de l'écran
-  const z = $('#pez'), E = $('#lfit'), b = $('#pebar'), d = $('#pepan'); prevu = ''; g = null; on = null; mod = volet = false; passe = []; lieux = []; place = '';
-  E.addEventListener('pointerdown', montrer, true);
+  const z = $('#pez'), b = $('#pebar'), E = $('#lfit'), d = $('#pepan'); prevu = ''; g = null; on = null; mod = volet = false; passe = []; lieux = []; place = '';
+  $('#gfollow').onclick = X.recentre; planCle = '';
   z.addEventListener('click', e => { if (performance.now() < muet) return e.stopPropagation(); const x = e.target.closest('.x'); if (x) return bascule(x.dataset.x); if (mod) return;
-    const o = e.target.closest('[data-o]'); if (o) { const k = o.dataset.o; if (k === 'vue') X.vue(); else if (k === 'son') ouvre('Son'); else if (k === 'fen') modifier(true); else if (k === 'reg') ouvre(['Son','Fenêtres'].includes(rub) ? 'Image' : rub); else basculeBarres(); return; }
+    const o = e.target.closest('[data-o]'); if (o) { const k = o.dataset.o; if (k === 'vue') X.vue(); else if (k === 'car') { X.carte(); outils(); } else if (k === 'son') ouvre('Son'); else if (k === 'fen') modifier(true); else if (k === 'reg') ouvre(['Son','Fenêtres'].includes(rub) ? 'Image' : rub); else basculeBarres(); return; }
+    const q = e.target.closest('.pf.deco'); if (q) { X.connecte(q.querySelector('.pst').dataset.l); return; }
     const f = e.target.closest('.k_etape,.k_mus'); if (f) { if (f.dataset.k === 'mus') ouvre('Son'); else $('#lsteplist').click(); } }, true);
   z.addEventListener('pointerdown', e => { if (!mod || g || e.target.closest('.x')) return; const f = e.target.closest('.pf'); if (!f) { on = null; poser(); barre(); return; } e.preventDefault();
     const k = f.dataset.k; on = k; poser(); g = {k, id:e.pointerId, t:e.target.tagName === 'U', x:e.clientX, y:e.clientY, p:disp()[k].slice(), z:z.getBoundingClientRect(), act:false}; z.setPointerCapture(e.pointerId); });
@@ -247,16 +268,16 @@ function monte(){ // appelé après chaque affichage de l'écran
   b.addEventListener('pointermove', e => { if (!tire) return; b.style.left = borne(e.clientX - tire.x - tire.q.left + b.offsetWidth/2, b.offsetWidth/2, tire.q.width - b.offsetWidth/2) + 'px'; b.style.top = borne(e.clientY - tire.y - tire.q.top, 0, tire.q.height - 60) + 'px'; });
   for (const t of ['pointerup','pointercancel']) b.addEventListener(t, () => tire = null);
   for (const e_ of [b, d]) { e_.addEventListener('click', e => { const x = e.target.closest('button'); if (!x) return; const s = x.dataset; if (s.rub) { rub = s.rub; return pan(); } if (clicFen(s)) { if (volet) pan(); return; } if (s.b) bouton(s.b); });
-    e_.addEventListener('input', e => { const t = e.target; if (t.dataset.t) return transp(t, t.dataset.t); if (t.type === 'range') { const k = t.dataset.r, f = FINS.CURSEURS.find(c => c[0] === k); t.closest('label').querySelector('output').textContent = f ? f[6](+t.value) : nb(t.value) + OPTS.find(o => o[0] === k)[3].u; } });
-    e_.addEventListener('change', e => { const t = e.target; if (t.dataset.t) { X.save(); return; } if (!t.dataset.r) return; regle(t); if (t.type !== 'range' || t.dataset.r === 'vp' || t.dataset.r.startsWith('q_')) { pan(); const n = d.querySelector(`[data-r="${t.dataset.r}"]`); if (n) n.focus({preventScroll:true}); } }); }
+    e_.addEventListener('input', e => { const t = e.target; if (t.dataset.t) return transp(t, t.dataset.t); if (t.type === 'range') { const k = t.dataset.r, f = FINS.CURSEURS.find(c => c[0] === k); t.closest('label').querySelector('output').textContent = f ? f[6](+t.value) : k === 'fov' ? t.value + '°' : nb(t.value) + OPTS.find(o => o[0] === k)[3].u; if (k === 'fov') X.poste({opt:{fov:+t.value}}); } });
+    e_.addEventListener('change', e => { const t = e.target; if (t.dataset.t) { X.save(); return; } if (!t.dataset.r) return; regle(t); if (t.type !== 'range' || t.dataset.r === 'vp' || t.dataset.r === 'fov' || t.dataset.r.startsWith('q_')) { pan(); const n = d.querySelector(`[data-r="${t.dataset.r}"]`); if (n) n.focus({preventScroll:true}); } }); }
   $('#pevue').onclick = () => $('#pevue').hidden = true;
-  etat(); X.fitLive(); poser();
+  etat(); outils(); X.fitLive(); poser();
 }
 /* fermeture par le bouton Retour d'Android ou la touche Échap ; vrai si quelque chose s'est fermé */
 function retour(){ if (!actif() || !(CORPS.classList.contains('pe') || CORPS.classList.contains('peb'))) return false; if (volet) ferme(); else if (mod) modifier(false); else if (!barres) basculeBarres(); else return false; return true; }
 addEventListener('keydown', e => { if (e.key === 'Escape' && $('#modal').hidden && retour()) e.preventDefault(); });
 addEventListener('hashchange', etat); window.t31PeRetour = retour;
-return {html, monte, etat, poser, dessine, touche:montrer, photo, neuve(){ barres = false; }, enPlein:() => CORPS.classList.contains('pe'),
+return {html, monte, etat, poser, dessine, photo, neuve(){ barres = false; }, enPlein:() => CORPS.classList.contains('pe'),
   pret(d){ lieux = (d.lieux || []).slice().sort((a, b) => a[1] - b[1]); if (d.airs) airs = d.airs; place = d.place || ''; prevu = ''; X.poste({photos:1}); plan(); if (volet) pan(); dessine(); },
   place(t){ place = t; if (volet) pan(); }, AMBS};
 };
