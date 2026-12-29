@@ -6,7 +6,7 @@ const ESSAI = true, KP = ESSAI ? 'coachT31essai.' : 'coachT31.';
 if (ESSAI) try { if (!localStorage.getItem(KP + 'copie')) { // premier lancement : copie des profils et réglages existants, sans rien modifier
   Object.keys(localStorage).filter(k => /^coachT31\.(users|v1)/.test(k)).forEach(k => localStorage.setItem(KP + k.slice(9), localStorage.getItem(k)));
   localStorage.setItem(KP + 'copie', '1'); } } catch(e) {}
-const VERSION = '1.3';
+const VERSION = '1.4';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS = ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'];
@@ -670,7 +670,7 @@ function startFromPlan(pd){ newLive(genSession(pd), pd.date); }
 function newLive(sess, planDate){
   if (!sess.gpx && S.decor && WALKS) { const w = WALKS.find(x => x.walk === S.decor); // séance au temps : la balade sert de décor, vitesses et pentes de la séance inchangées
     if (w) sess = {...sess, decor:{walk:w.walk, name:w.name, km:w.km, from:((S.walks || {})[w.walk] || {}).at || 0}}; }
-  Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, kcal:0, hrs:[], hrLine:[], track:[], ann10:0, lastBeep:null, elev:0, gT0:null, gtrack:[], gLastKm:0, d0:null, locked:false, outHi:0, outLo:0, testHrs:[], offV:0, offI:0, manualV:null, manualI:null, alertAt:0, outAt:0, workV:[], startedAt:new Date().toISOString()});
+  Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, kcal:0, hrs:[], hrLine:[], track:[], ann10:0, lastBeep:null, elev:0, gT0:null, gtrack:[], gLastKm:0, d0:null, locked:false, outHi:0, outLo:0, testHrs:[], offV:0, offI:0, manualV:null, manualI:null, decV:0, alertAt:0, outAt:0, workV:[], startedAt:new Date().toISOString()});
   PE.neuve(); location.hash = 'live'; if (location.hash === '#live') RENDER.live();
 }
 function loadLive(){ try { return JSON.parse(localStorage.getItem(LIVEKEY)); } catch(e) { return null; } }
@@ -679,7 +679,10 @@ function leaveLive(){ LMAP = null; fermeCarte(); if (!L.on) radioStop(); const f
 function clearLive(){ try { localStorage.removeItem(LIVEKEY); } catch(e) {} }
 function resumeLive(x){ Object.assign(L, x, {on:true, running:false}); location.hash = 'live'; RENDER.live(); }
 const step = () => L.sess.steps[L.idx];
-const tgtV = () => Math.min(S.profile.vmax, L.sess.gpx && L.sess.gpx.walk ? WALKVMAX : 99, Math.max(1, r1((L.manualV ?? step().v) )));
+const bornV = v => Math.min(S.profile.vmax, L.sess.gpx && L.sess.gpx.walk ? WALKVMAX : 99, Math.max(1, r1(v)));
+/* vitesse prévue d'une étape ; sur un parcours, l'écart choisi avec + / − (L.decV) vaut jusqu'à la fin, sauf pour le ralentissement d'arrivée */
+const vPrev = x => L.sess.gpx && !x.fin ? bornV(x.v + (L.decV || 0)) : x.v;
+const tgtV = () => bornV(L.manualV ?? vPrev(step()));
 const tgtI = () => Math.min(S.profile.imax, Math.max(0, (L.manualI ?? step().i)));
 function curV(){ if (BT.tread && BT.data.speed != null && Date.now() - BT.data.at < 5000) return BT.data.speed; return L.running ? tgtV() : 0; }
 function curI(){ if (BT.tread && BT.data.incline != null && Date.now() - BT.data.at < 5000) return BT.data.incline; return tgtI(); }
@@ -696,7 +699,7 @@ function announce(){
   const s = step(); if (!s) return;
   beep(1046, 200, 2);
   const auto = BT.cp && S.settings.autoCtl;
-  say(`${s.label}${s.endKm != null ? '' : '. ' + dureeDite(s.d)}. ${auto ? 'Le tapis passe' : 'Réglez'} à ${sayNum(s.v)} kilomètres heure, pente ${s.i} pour cent.`);
+  say(`${s.label}${s.endKm != null ? '' : '. ' + dureeDite(s.d)}. ${auto ? 'Le tapis passe' : 'Réglez'} à ${sayNum(vPrev(s))} kilomètres heure, pente ${s.i} pour cent.`);
 }
 let tick = null;
 function startTimer(){ clearInterval(tick); onTick.t = 0; tick = setInterval(onTick, 1000); }
@@ -744,7 +747,7 @@ function onTick(){
   if (hr && L.elapsed % 2 === 0) (L.hrLine = L.hrLine || []).push([L.elapsed, hr]);
   if (s.endKm == null && L.sess.gpx && L.idx === 0) L.sess.gpx.warmKm = L.dist; // distance faite pendant l'échauffement
   const rem = stepRem();
-  if (rem <= 10 && !L.ann10 && L.sess.steps[L.idx+1] && L.stepT > 5) { L.ann10 = 1; const n = L.sess.steps[L.idx+1]; say(`Dans 10 secondes : ${n.label}, ${sayNum(n.v)} kilomètres heure.`); }
+  if (rem <= 10 && !L.ann10 && L.sess.steps[L.idx+1] && L.stepT > 5) { L.ann10 = 1; const n = L.sess.steps[L.idx+1]; say(`Dans 10 secondes : ${n.label}, ${sayNum(vPrev(n))} kilomètres heure.`); }
   if (rem <= 3 && rem > 0 && rem !== L.lastBeep) { L.lastBeep = rem; beep(rem === 1 ? 990 : 660, 120); }
   if (rem <= 0) return nextStep();
   if (s.endKm == null && s.d >= 240 && L.stepT === Math.floor(s.d/2)) say(`Mi-étape. ${hr ? 'Cardio ' + hr + '.' : ''}`);
@@ -752,7 +755,8 @@ function onTick(){
 }
 function adjust(dv, di){
   if (!L.on) return;
-  if (dv) L.manualV = Math.min(S.profile.vmax, Math.max(1, r1((L.manualV ?? step().v) + dv)));
+  if (dv) { const a = tgtV(), b = bornV(a + dv);
+    if (L.sess.gpx && !step().fin) { L.decV = r1((L.decV || 0) + b - a); if (L.manualV != null) L.manualV = b; } else L.manualV = b; }
   if (di) L.manualI = Math.min(S.profile.imax, Math.max(0, (L.manualI ?? step().i) + di));
   if (BT.cp && S.settings.autoCtl){ if (dv) ftms.speed(tgtV()); if (di) ftms.incline(tgtI()); }
   drawLive();
@@ -765,22 +769,27 @@ async function finish(){
   if (L.sess.decor) { S.walks = S.walks || {}; const w = S.walks[L.sess.decor.walk] = S.walks[L.sess.decor.walk] || {}; w.at = r1x(walkKm()); save(); } garderPos(); radioStop();
   saveLive(); feedback();
 }
+const dateLive = () => L.startedAt.slice(0,10) === today() ? today() : ymd(new Date(L.startedAt));
+/* séance prévue le jour de la balade et pas encore faite : la balade peut la remplacer dans le plan */
+function prevueLive(){ if (!L.sess.gpx || L.planDate) return null; const d = dateLive(); return doneOn(d).length ? null : planDays().find(x => x.date === d && x.st !== 'skipped') || null; }
 function feedback(){
+  const pv = prevueLive();
   const avg = L.hrs.length ? Math.round(L.hrs.reduce((a,b)=>a+b,0)/L.hrs.length) : '';
   modal(`<h2 style="margin-top:0">Séance terminée</h2>
    <div class="grid"><div class="stat"><b>${fmin(L.elapsed)}</b><span>durée</span></div><div class="stat"><b>${r1(L.dist)} km</b><span>distance</span></div><div class="stat"><b>${Math.round(L.kcal)}</b><span>kcal</span></div></div>
    <label>Ressenti de l'effort (1 très facile, 10 maximal)</label><div class="rpe" id="rpe">${Array.from({length:10},(_,k)=>`<button data-v="${k+1}">${k+1}</button>`).join('')}</div>
    <label for="fhr">FC moyenne (bpm) ${avg ? '· mesurée' : '· si vous l\'avez sur la montre'}</label><input id="fhr" type="number" inputmode="numeric" value="${avg}">
-   <label for="fnote">Remarque (douleurs, fatigue, sensations…)</label><textarea id="fnote" rows="2"></textarea>
+   <label for="fnote">Remarque (douleurs, fatigue, sensations…)</label><textarea id="fnote" rows="2"></textarea>${pv ? `
+   <div class="days" style="margin-top:12px"><label><input type="checkbox" id="fplan" ${pv.role === 'test' ? '' : 'checked'}>Compter comme la séance du jour (${esc(genSession(pv).title)})</label></div>` : ''}
    <div class="row" style="margin-top:14px"><button class="primary" id="fsave">Enregistrer</button><button class="danger" id="fdrop">Ne pas enregistrer</button></div>`);
   let rpe = 0;
   $('#rpe').onclick = e => { const b = e.target.closest('button'); if (!b) return; rpe = +b.dataset.v; $('#rpe').querySelectorAll('button').forEach(x => x.classList.toggle('sel', x === b)); };
-  $('#fsave').onclick = () => { if (!rpe) return toast('Choisissez un ressenti de 1 à 10'); recordLive(rpe, parseInt($('#fhr').value)||null, $('#fnote').value.trim()); };
+  $('#fsave').onclick = () => { if (!rpe) return toast('Choisissez un ressenti de 1 à 10'); if (pv && $('#fplan').checked) L.planDate = pv.date; recordLive(rpe, parseInt($('#fhr').value)||null, $('#fnote').value.trim()); };
   $('#fdrop').onclick = () => { clearLive(); L.on = false; closeModal(); location.hash = 'today'; };
 }
 function recordLive(rpe, avgHr, note){
   const testHr = L.testHrs.length > 60 ? Math.round(L.testHrs.reduce((a,b)=>a+b,0)/L.testHrs.length) : null;
-  const sess = {id:uid(), date: L.startedAt.slice(0,10) === today() ? today() : ymd(new Date(L.startedAt)), planDate:L.planDate, role:L.sess.role, title:L.sess.title,
+  const sess = {id:uid(), date:dateLive(), planDate:L.planDate, role:L.sess.role, title:L.sess.title,
     dur:L.elapsed, dist:Math.round(L.dist*100)/100, kcal:Math.round(L.kcal), avgHr, maxHr: L.hrs.length ? Math.max(...L.hrs) : null,
     avgSpeed: L.elapsed ? r1(L.dist/(L.elapsed/3600)) : 0, workSpeed: L.workV.length ? r1(L.workV.reduce((a,b)=>a+b,0)/L.workV.length) : null,
     plannedWork: (() => { const w = L.sess.steps.filter(s=>s.work); return w.length ? r1(w.reduce((a,s)=>a+s.v*s.d,0)/w.reduce((a,s)=>a+s.d,0)) : null; })(),
@@ -977,7 +986,7 @@ function stepFrac(){
 /* temps restant : l'étape en cours à la vitesse du tapis, puis chaque étape suivante à la vitesse prévue pour elle */
 function totalRem(){
   const v = libre() ? curV() : 0; let t = stepRem();
-  for (let k = L.idx + 1; k < L.sess.steps.length; k++) { const x = L.sess.steps[k]; t += x.endKm != null ? (x.endKm - x.startKm)/(v > .5 ? v : x.v)*3600 : x.d; }
+  for (let k = L.idx + 1; k < L.sess.steps.length; k++) { const x = L.sess.steps[k]; t += x.endKm != null ? (x.endKm - x.startKm)/(v > .5 ? v : vPrev(x))*3600 : x.d; }
   return Math.max(0, t);
 }
 function drawLive(full){
@@ -986,7 +995,7 @@ function drawLive(full){
   const n = L.sess.steps[L.idx+1], hr = curHr(), z = hr ? zoneOf(hr) : 0, zr = zones()[s.z];
   $('#lstepn').textContent = ZN[s.z];
   $('#llabel').textContent = s.label;
-  $('#lnext').textContent = n ? `ensuite : ${n.v} km/h · ${n.i} %` : 'dernière étape';
+  $('#lnext').textContent = n ? `ensuite : ${vPrev(n)} km/h · ${n.i} %` : 'dernière étape';
   ringCursor(); updRunner();
   const C = 2*Math.PI*98, rem = 1 - stepFrac(), ang = (-90 + 360*rem) * Math.PI/180;
   const fg = $('#rfg'); fg.style.strokeDasharray = `${C*rem} ${C}`; fg.style.stroke = ZC[s.z];
@@ -995,7 +1004,7 @@ function drawLive(full){
   $('#rrem').textContent = s.endKm != null ? kmf(Math.max(0, s.endKm - gd())) : fh(stepRem());
   $('#rtot').textContent = fh(totalRem());
   $('#lnow').style.borderColor = ZC[s.z];
-  $('#mv').textContent = r1(curV()).toFixed(1); $('#mvt').textContent = `cible ${tgtV()} km/h${L.manualV!=null?' (ajustée)':''}`;
+  $('#mv').textContent = r1(curV()).toFixed(1); $('#mvt').textContent = `cible ${tgtV()} km/h${L.manualV != null ? ' (ajustée)' : L.decV && L.sess.gpx && !s.fin ? ` (${L.decV > 0 ? '+' : '−'} ${String(Math.abs(L.decV)).replace('.', ',')})` : ''}`;
   const ci = curI(); $('#mi').textContent = Math.round(ci); $('#mit').textContent = `cible ${tgtI()} %`;
   $('#sdeck').setAttribute('transform', `rotate(${-Math.atan(ci/100)*180/Math.PI*2.2} 12 62)`);
   $('#mh').textContent = hr || '–'; $('#mh').style.color = z ? ZC[z] : '';
@@ -1081,7 +1090,7 @@ function gpxSession(route, o){
     prev.endKm = s.endKm; } else merged.push(s); });
   if (o.but && merged.length) { // étape du jour : les 100 derniers mètres ralentissent, puis le tapis s'arrête
     let f = merged[merged.length-1]; if (f.endKm - f.startKm > .15) { merged.push(f = {...f, startKm:r1x(f.endKm - .1)}); merged[merged.length-2].endKm = f.startKm; }
-    f.v = Math.min(3, f.v); f.z = 1; f.work = false; }
+    f.v = Math.min(3, f.v); f.z = 1; f.work = false; f.fin = true; }
   merged.forEach((s, k) => { const m = String(r1x(s.endKm - s.startKm)).replace('.', ',');
     s.label = s.i === 0 ? `Plat ou descente · ${m} km` : `${s.i >= 6 ? 'Montée' : 'Faux plat'} ${s.i} % · ${m} km`; s.d = Math.round((s.endKm - s.startKm)/s.v*3600); });
   const all = [...wu.map(x => ({...x})), ...merged];
@@ -1102,7 +1111,7 @@ const allureVoulue = () => { const g = L.sess.gpx, o = WS(); return !!g && (!g.o
 function reallure(){
   const g = L.sess.gpx, w = WS(); if (!g || !g.walk) return;
   const n = gpxSession({id:g.rid, name:g.name, km:g.km, dplus:g.dplus, pts:g.pts, walk:g.walk, off:g.off, tot:g.tot}, {scale:1, warm:true, ...g.o, v:w.v, adapt:w.adapt, slow:w.adapt !== 'aucun'}), i = n.steps.findIndex(s => s.endKm > gd());
-  L.sess.steps = n.steps; L.sess.total = n.total; g.o = n.gpx.o; Object.assign(L, {idx: i < 0 ? n.steps.length - 1 : i, stepT:0, manualV:null, manualI:null, ann10:0, lastBeep:null});
+  L.sess.steps = n.steps; L.sess.total = n.total; g.o = n.gpx.o; Object.assign(L, {idx: i < 0 ? n.steps.length - 1 : i, stepT:0, manualV:null, manualI:null, decV:0, ann10:0, lastBeep:null});
   if (L.running) applyStep(); saveLive(); drawLive(true);
 }
 const r1x = x => Math.round(x*1000)/1000;
@@ -1665,7 +1674,7 @@ function runVoice(c){
   const auto = BT.cp && S.settings.autoCtl, manu = auto ? '' : ' Réglez le tapis.';
   switch (c.a){
     case 'v': return say(`Vitesse ${sayNum(setSpeed(c.v))}.${manu}`);
-    case 'dv': return say(`Vitesse ${sayNum(setSpeed(curTgtV() + c.v))}.${manu}`);
+    case 'dv': if (L.on && step() && L.sess.gpx) { adjust(c.v, 0); return say(`Vitesse ${sayNum(tgtV())}.${manu}`); } return say(`Vitesse ${sayNum(setSpeed(curTgtV() + c.v))}.${manu}`);
     case 'i': return say(`Pente ${setIncline(c.v)} pour cent.${manu}`);
     case 'di': return say(`Pente ${setIncline(curTgtI() + c.v)} pour cent.${manu}`);
     case 'pause': return L.on && L.running ? pause() : (auto && ftms.pause());

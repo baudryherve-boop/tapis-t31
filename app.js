@@ -657,7 +657,7 @@ const sayNum = x => String(x).replace('.', ' virgule ');
 const L = {on:false};
 function startFromPlan(pd){ newLive(genSession(pd), pd.date); }
 function newLive(sess, planDate){
-  Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, kcal:0, hrs:[], hrLine:[], track:[], ann10:0, lastBeep:null, elev:0, gT0:null, gtrack:[], gLastKm:0, d0:null, locked:false, outHi:0, outLo:0, testHrs:[], offV:0, offI:0, manualV:null, manualI:null, alertAt:0, outAt:0, workV:[], startedAt:new Date().toISOString()});
+  Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, kcal:0, hrs:[], hrLine:[], track:[], ann10:0, lastBeep:null, elev:0, gT0:null, gtrack:[], gLastKm:0, d0:null, dl:null, locked:false, outHi:0, outLo:0, testHrs:[], offV:0, offI:0, manualV:null, manualI:null, alertAt:0, outAt:0, workV:[], startedAt:new Date().toISOString()});
   location.hash = 'live'; if (location.hash === '#live') RENDER.live();
 }
 function loadLive(){ try { return JSON.parse(localStorage.getItem(LIVEKEY)); } catch(e) { return null; } }
@@ -710,7 +710,8 @@ function onTick(){
   if (!L.running) return;
   const s = step(), v = curV(), i = curI(), hr = curHr(), kg = curWeight();
   L.elapsed++; L.stepT++;
-  if (BT.tread && BT.data.dist != null) { if (L.d0 == null) L.d0 = BT.data.dist - L.dist*1000; L.dist = Math.max(L.dist, (BT.data.dist - L.d0)/1000); }
+  // après un arrêt, le compteur du tapis peut repartir de zéro : on reprend alors à partir de la distance déjà faite
+  if (BT.tread && BT.data.dist != null) { if (L.d0 == null || BT.data.dist < L.dl) L.d0 = BT.data.dist - L.dist*1000; L.dl = BT.data.dist; L.dist = Math.max(L.dist, (BT.data.dist - L.d0)/1000); }
   else L.dist += v/3600;
   L.kcal += kcalMin(v, i, kg)/60; L.elev = (L.elev||0) + v/3.6*Math.max(0,i)/100;
   if (L.sess.gpx) ghostTick();
@@ -1458,13 +1459,40 @@ function editCustom(id){
 }
 
 /* ---------- sauvegarde vers Google Drive (partage Android) ---------- */
+/* un seul fichier pour toutes les personnes : profil, plan, séances, pesées, badges, records, réglages et dispositions de chacune */
+function toutSauver(){
+  save(); const etats = {};
+  USERS.list.forEach(u => { let st = null; try { st = u.id === USERS.active ? S : JSON.parse(localStorage.getItem(ukey(u.id))); } catch(e) {} if (st && st.profile) etats[u.id] = st; });
+  return {coachT31:2, date:new Date().toISOString(), users:USERS, etats};
+}
+function noterSauvegarde(){ // la date de sauvegarde vaut pour toutes les personnes
+  S.lastBackup = today(); save();
+  USERS.list.forEach(u => { if (u.id !== USERS.active) try { const st = JSON.parse(localStorage.getItem(ukey(u.id))); if (st) { st.lastBackup = today(); localStorage.setItem(ukey(u.id), JSON.stringify(st)); } } catch(e) {} });
+}
+/* restaure un fichier : toutes les personnes (nouveau format), ou la personne active seulement (ancien format) */
+function restaurer(d){
+  if (d && d.coachT31 === 2 && d.users && Array.isArray(d.users.list) && d.etats) {
+    const l = d.users.list.filter(u => u && u.id && d.etats[u.id] && d.etats[u.id].profile && Array.isArray(d.etats[u.id].sessions)); if (!l.length) throw 0;
+    modal(`<h2 style="margin-top:0">Restaurer cette sauvegarde ?</h2><p>Elle date du ${new Date(d.date).toLocaleDateString('fr-FR', {day:'numeric', month:'long', year:'numeric'})} et contient :</p><ul>${l.map(u => `<li><b>${esc(u.name)}</b>, ${d.etats[u.id].sessions.length} séance${d.etats[u.id].sessions.length > 1 ? 's' : ''}</li>`).join('')}</ul><p>Les données de ces personnes sur cet appareil seront remplacées. Les autres personnes ne changent pas.</p><div class="row"><button class="primary" id="rok">Restaurer</button><button class="ghost" data-close>Annuler</button></div>`);
+    $('#rok').onclick = () => {
+      if (L.on && L.elapsed > 0) return toast('Terminez d\'abord la séance en cours');
+      // ces données deviennent les plus récentes pour la synchronisation ; une personne supprimée revient sous un nouvel identifiant, sinon la synchronisation l'effacerait encore
+      l.forEach(u => { const st = d.etats[u.id]; if ((USERS.deleted || []).includes(u.id)) { u.id = 'u' + uid(); d.etats[u.id] = st; } st._t = u._t = Date.now(); });
+      try { l.forEach(u => localStorage.setItem(ukey(u.id), JSON.stringify(d.etats[u.id]))); } catch(e) { return toast('Mémoire de l\'appareil pleine : restauration incomplète'); }
+      const ids = l.map(u => u.id); USERS.list = [...USERS.list.filter(u => !ids.includes(u.id)), ...l].sort((a, b) => (a.id === 'u1' ? -1 : b.id === 'u1' ? 1 : 0));
+      saveUsers(); S = load(); L.on = false; closeModal(); renderWho(); RENDER.reglages(); toast('Données restaurées'); cloudPush(true); };
+    return;
+  }
+  if (!d || !d.profile || !d.sessions) throw 0;
+  S = {...DEF(), ...d}; save(); toast(`Données restaurées pour ${me().name}`); RENDER.reglages();
+}
 async function backupShare(){
-  const name = `coach-t31-${today()}.json`, text = JSON.stringify(S);
+  const name = `coach-t31-${today()}.json`, text = JSON.stringify(toutSauver());
   try {
     const f = new File([text], name, {type:'application/json'});
-    if (navigator.canShare && navigator.canShare({files:[f]})) { await navigator.share({files:[f], title:'Sauvegarde Coach T31'}); S.lastBackup = today(); save(); toast('Sauvegarde envoyée'); RENDER.today && location.hash === '#today' && RENDER.today(); return; }
+    if (navigator.canShare && navigator.canShare({files:[f]})) { await navigator.share({files:[f], title:'Sauvegarde Coach T31'}); noterSauvegarde(); toast('Sauvegarde envoyée'); RENDER.today && location.hash === '#today' && RENDER.today(); return; }
   } catch(e) { if (e.name === 'AbortError') return; }
-  download(name, text, 'application/json'); S.lastBackup = today(); save(); toast('Sauvegarde téléchargée');
+  download(name, text, 'application/json'); noterSauvegarde(); toast('Sauvegarde téléchargée');
 }
 const backupDue = () => { const d = S.settings.backupDays ?? 7; return d > 0 && (!S.lastBackup || (parse(today()) - parse(S.lastBackup))/864e5 >= d) && S.sessions.length > 0; };
 
@@ -1712,7 +1740,7 @@ RENDER.reglages = () => {
     <h2>Données</h2><div class="card"><p class="mute">Tout est stocké sur cet appareil. Exportez régulièrement une sauvegarde.</p>
       <div class="row" style="margin-bottom:10px"><button class="primary" id="xdrive">Sauvegarder vers Google Drive</button></div>
       <label for="bkd">Rappel de sauvegarde</label><select id="bkd">${[[7,'Chaque semaine'],[14,'Toutes les 2 semaines'],[30,'Chaque mois'],[0,'Jamais']].map(([v,t]) => `<option value="${v}" ${(S.settings.backupDays ?? 7)==v?'selected':''}>${t}</option>`).join('')}</select>
-      <small>Le bouton ouvre le partage Android : choisissez « Enregistrer dans Drive ». Dernière sauvegarde : ${S.lastBackup ? esc(fdate(S.lastBackup)) : 'jamais'}.</small>
+      <small>Le fichier contient toutes les personnes de cet appareil. Le bouton ouvre le partage Android : choisissez « Enregistrer dans Drive ». Dernière sauvegarde : ${S.lastBackup ? esc(fdate(S.lastBackup)) : 'jamais'}.</small>
       <div class="row" style="margin-top:10px"><button id="xjson">Sauvegarde (JSON)</button><button id="xcsv">Séances (CSV)</button><label class="btn" style="margin:0;display:inline-flex;align-items:center;color:var(--ink)">Restaurer<input type="file" id="ximp" accept=".json,application/json" hidden></label><button class="danger" id="xreset">Tout effacer</button></div>
       <textarea id="xout" rows="4" hidden aria-label="Export"></textarea></div>`;
   $('#psave').onclick = () => { delete S._fresh;
@@ -1736,11 +1764,11 @@ RENDER.reglages = () => {
   $('#xdrive').onclick = backupShare;
   $('#gcon').onchange = () => { CLOUD.on = $('#gcon').checked; saveCloud(); setCloudState(''); if (CLOUD.on) cloudSync(true); };
   $('#gcsync').onclick = () => { CLOUD.clientId = GCID; CLOUD.on = true; $('#gcon').checked = true; saveCloud(); cloudSync(!GD.token); }; $('#bkd').onchange = () => { S.settings.backupDays = +$('#bkd').value; save(); };
-  $('#xjson').onclick = () => download(`coach-t31-${today()}.json`, JSON.stringify(S, null, 1), 'application/json');
+  $('#xjson').onclick = () => download(`coach-t31-${today()}.json`, JSON.stringify(toutSauver(), null, 1), 'application/json');
   $('#xcsv').onclick = () => { const h = ['date','type','duree_min','km','kcal','fc_moy','fc_max','vitesse_moy','rpe','test_fc','note'];
     const rows = S.sessions.map(s => [s.date, s.title, r1(s.dur/60), s.dist, s.kcal, s.avgHr||'', s.maxHr||'', s.avgSpeed||'', s.rpe||'', s.testHr||'', (s.note||'').replace(/[;\n]/g,' ')].join(';'));
     download(`seances-${today()}.csv`, '\ufeff' + [h.join(';'), ...rows].join('\n'), 'text/csv'); };
-  $('#ximp').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const d = JSON.parse(await f.text()); if (!d.profile || !d.sessions) throw 0; S = {...DEF(), ...d}; save(); toast('Données restaurées'); RENDER.reglages(); } catch(_) { toast('Fichier invalide'); } };
+  $('#ximp').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { restaurer(JSON.parse(await f.text())); } catch(_) { toast('Fichier invalide'); } };
   $('#xreset').onclick = e => { const b = e.target; if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Confirmer l\'effacement'; return; } S = DEF(); save(); clearLive(); toast('Données effacées'); RENDER.reglages(); };
 };
 function download(name, text, type){
