@@ -86,4 +86,4 @@ export function libreGPU({vertexShader,fragmentShader,uniforms,ciel,...opt}){con
     const r=programme(nette(vertexShader),{...brancher(vertexShader,e),sommet:true,glob:{gl_Position:'vec4'},sortie:['vec4','u_gl_Position']})().toVar();for(const n in W)varyingProperty(W[n],'v_'+n).assign(expression('u_'+n,W[n]));return r})();
   const frag=()=>{const e={cameraPosition:['vec3',cameraPosition]};for(const n in W)e[n]=[W[n],varyingProperty(W[n],'v_'+n)];return programme(fragmentShader,{...brancher(fragmentShader,e),glob:{gl_FragColor:'vec4'},sortie:['vec4','u_gl_FragColor']})()};
   const m=new Libre({som,frag});if(ciel)m.mrtCiel=N.mrt({depl:N.vec4(dep(cameraPosition.add(varyingProperty('vec3','v_P').normalize().mul(1e4))),0,0)});m.setValues(opt);m.uniforms=uniforms;return m}
-export {chaineGPU} from './rendu-gpu.js';
+export {chaineGPU,chaineLargeGPU} from './rendu-gpu.js';

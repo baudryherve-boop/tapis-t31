@@ -11,7 +11,7 @@ const L = X.L, RACINE = document.documentElement, CORPS = document.body;
 const GRILLE = {c:[24,25], p:[12,26], l:[28,13]}; // colonnes et lignes : c presque carré (tablette), p debout (téléphone), l couché (téléphone, télé)
 const FNOM = {c:'tablette', p:'téléphone debout', l:'écran couché'};
 // nom, taille minimale et taille à l'ajout, en cases
-const FEN = {etape:['Étape en cours',[3,3],[5,6]], vit:['Vitesse',[2,1],[4,3]], inc:['Pente',[2,1],[4,3]], hr:['Cardio',[2,1],[4,3]], dist:['Distance',[2,1],[4,3]], temps:['Temps restant',[2,1],[4,3]], profil:['Dénivelé du parcours',[5,1],[10,2]], tapis:['Vitesse et pente + / −',[4,2],[10,2]], cmd:['Commandes',[4,2],[10,2]], outils:['Outils',[3,2],[8,2]], plan:['Plan',[3,3],[5,5]], lieu:['Nom du lieu',[4,1],[7,2]], photo:['Photo du lieu',[3,3],[5,5]], kcal:['Calories',[2,1],[4,2]], dplus:['Dénivelé gravi',[2,1],[4,2]], allure:['Allure en min/km',[2,1],[4,2]], fant:['Écart avec le fantôme',[2,1],[4,2]], heure:['Heure',[2,1],[4,2]], mus:['Musique ou radio',[4,1],[7,2]]};
+const FEN = {etape:['Étape en cours',[3,3],[5,6]], vit:['Vitesse',[2,1],[4,3]], inc:['Pente',[2,1],[4,3]], hr:['Cardio',[2,1],[4,3]], dist:['Distance',[2,1],[4,3]], temps:['Temps restant',[2,1],[4,3]], reste:['Distance restante',[2,1],[6,3]], profil:['Dénivelé du parcours',[5,1],[10,2]], tapis:['Vitesse et pente + / −',[4,2],[10,2]], cmd:['Commandes',[4,2],[10,2]], outils:['Outils',[3,2],[8,2]], plan:['Plan',[3,3],[5,5]], lieu:['Nom du lieu',[4,1],[7,2]], photo:['Photo du lieu',[3,3],[5,5]], kcal:['Calories',[2,1],[4,2]], dplus:['Dénivelé gravi',[2,1],[4,2]], allure:['Allure en min/km',[2,1],[4,2]], fant:['Écart avec le fantôme',[2,1],[4,2]], heure:['Heure',[2,1],[4,2]], mus:['Musique ou radio',[4,1],[7,2]]};
 const FIXES = ['cmd','outils']; // jamais retirées : on doit toujours pouvoir arrêter le tapis et retrouver les réglages
 const PRE = {
   chiffres:{n:'Gros chiffres',
@@ -47,7 +47,7 @@ const CONTENU = {
     <text x="110" y="74" text-anchor="middle" class="ring-sm" id="rstep"></text><text x="110" y="128" text-anchor="middle" class="ring-big" id="rrem"></text><text x="110" y="162" text-anchor="middle" class="ring-sm" id="rtot"></text></svg><small><b id="llabel"></b><br><span id="lnext"></span></small>`,
   vit: () => metr(pst('tapis') + 'Vitesse', 'mv', 'km/h', 'mvt'), inc: () => metr(pst('tapis') + 'Pente', 'mi', '%', 'mit'),
   hr: () => metr(pst('cardio') + 'Cardio', 'mh', 'bpm', 'mht') + '<span class="zonestrip"><i class="z1"></i><i class="z2"></i><i class="z3"></i><i class="z4"></i><i class="z5"></i><b id="mhz"></b></span>',
-  dist: () => metr('Distance', 'md', 'km', 'pdist'), temps: () => metr('Temps restant', 'ptemps', '', 'parr'),
+  dist: () => metr('Distance', 'md', 'km', 'pdist'), temps: () => metr('Temps restant', 'ptemps', '', 'parr'), reste: () => metr('Distance restante', 'preste', 'km', 'prestes'),
   kcal: () => metr('Calories', 'pkcal', 'kcal'), dplus: () => metr('Dénivelé gravi', 'pdp', 'm', 'pdps'), allure: () => metr('Allure', 'pall', 'min/km'),
   fant: () => metr('Fantôme', 'pfan', 's', 'pfans'), heure: () => metr('Heure', 'pheure', ''),
   lieu: () => '<strong id="plieu"></strong><small id="plieus"></small>', mus: () => '<small id="pmust"></small><strong id="pmus"></strong>',
@@ -67,7 +67,7 @@ function html(){
     <div class="pez" id="pez"><div class="gr"></div>${Object.keys(FEN).map(k => `<div class="pf k_${k}" data-k="${k}" role="group" aria-label="${FEN[k][0]}"${k === 'etape' ? ' id="lnow"' : ''} hidden><div class="b">${CONTENU[k]()}</div><button class="x" data-x="${k}" aria-label="Retirer la fenêtre ${FEN[k][0]}"></button><u></u></div>`).join('')}</div>
     <div hidden><span id="lstepn"></span><span id="mk"></span><button id="llock"></button><button id="lsteplist"></button><svg><g id="sdeck"></g></svg></div>
     <button id="gfollow" hidden>Recentrer la carte</button><figure id="pevue" hidden><img alt=""><figcaption></figcaption></figure>
-    <p class="gtxt" id="gtxt" role="status" hidden></p><small id="vheard" aria-live="polite"></small>
+    <aside id="peanec" aria-live="polite" hidden></aside><p class="gtxt" id="gtxt" role="status" hidden></p><small id="vheard" aria-live="polite"></small>
     <div id="pebar" hidden></div><section id="pepan" aria-label="Réglages de la balade" hidden></section>
     <div class="lock" id="lockov" hidden><div class="lockbox">${ic('cadenas')}<p>Écran verrouillé</p><button class="primary" id="lkplay"></button><button class="hold" id="lkopen"><i></i><span>Maintenir pour déverrouiller</span></button></div></div></div>`;
 }
@@ -107,6 +107,7 @@ function dessine(){
   if (!actif()) return; const v = X.curV(), G = L.sess.gpx, T = G || L.sess.decor, co = X.liens(), km = X.walkKm(), rem = X.totalRem(), o = X.WS(), gi = o.fant ? X.ghostInfo() : null, d = new Date(), hm = x => `${x.getHours()}:${String(x.getMinutes()).padStart(2, '0')}`;
   txt('mv', nb(v.toFixed(1))); txt('mvt', nb($('#mvt').textContent)); txt('mht', $('#mht').textContent.replace('zone visée', 'zone')); txt('lnext', nb($('#lnext').textContent)); txt('md', nb(L.dist.toFixed(2))); txt('pdist', `sur ${nb(X.r1(T.km))} km`);
   document.querySelectorAll('#pez .pst').forEach(e => { const ok = co[e.dataset.l], n = e.dataset.l === 'tapis' ? 'Tapis' : 'Cardio', f = e.closest('.pf'); if (e.dataset.ok === String(ok)) return; e.dataset.ok = ok; e.title = `${n} ${ok ? 'connecté' : 'non connecté'}`; f.classList.toggle('deco', !ok); f.setAttribute('aria-label', `${FEN[f.dataset.k][0]}, ${n.toLowerCase()} ${ok ? 'connecté' : 'non connecté, toucher pour connecter'}`); });
+  const rs = X.resteKm(); txt('preste', nb(rs.km.toFixed(2))); txt('prestes', rs.jour != null ? `étape : ${nb(rs.jour.toFixed(2))} km` : rs.tot ? `sur ${nb(X.r1(rs.tot))} km` : 'pour la séance');
   txt('ptemps', X.fh(rem)); txt('parr', 'arrivée ' + hm(new Date(+d + rem*1000))); txt('pheure', hm(d)); txt('pkcal', String(Math.round(L.kcal))); txt('pdp', String(Math.round(L.elev || 0))); txt('pdps', G ? `sur ${G.dplus} m` : '');
   txt('pall', v > .5 ? X.fmin(3600/v) : '–'); txt('pfan', gi && gi.gapS != null ? (gi.gapS >= 0 ? '+' : '−') + Math.abs(gi.gapS) : '–'); txt('pfans', !o.fant ? 'désactivé' : !gi ? 'pas de record' : gi.gapS >= 0 ? 'vous êtes devant' : 'il est devant');
   const m = km*1000 + (G && G.off || 0)*1000, pres = lieux.find(l => Math.abs(l[1] - m) < 60), suiv = lieux.find(l => l[1] > m), k = nb((m/1000).toFixed(1));
@@ -114,6 +115,13 @@ function dessine(){
   const R = X.radioNom(); txt('pmust', R ? 'Radio en direct' : 'Musique'); txt('pmus', R || (!o.mus || !X.wk() ? 'Coupée' : o.air === 'lieu' ? 'Air de ce lieu' : (airs.find(a => a[0] === o.air) || airs[0])[1]));
   if (G && $('#pfait')) { const x = km/(G.km || 1)*1000; $('#pfait').setAttribute('width', x); $('#pici').setAttribute('d', `M${x} 0V100`); $('#pgh').setAttribute('d', gi ? `M${gi.km/(G.km || 1)*1000} 0V100` : ''); }
   planCarte();
+}
+/* anecdote sur le lieu : une carte au bas de l'écran, le temps de la lire */
+let tAn = 0;
+function anecdote(a){
+  const d = $('#peanec'); if (!d) return; clearTimeout(tAn);
+  d.innerHTML = `<small>${esc(a.genre)}</small><b>${esc(a.titre)}</b><p>${esc(a.texte)}</p><i>Source : ${esc(a.source)}</i><div class="li"><button data-n="autre">Une autre</button><button data-n="ferme">Fermer</button></div>`; d.hidden = false;
+  tAn = setTimeout(() => d.hidden = true, borne(a.texte.length*110, 14000, 32000)); if (volet) pan();
 }
 function photo(p){
   const f = !!disp().photo, im = f ? $('#pph') : $('#pevue').querySelector('img'), leg = f ? $('#pphs') : $('#pevue').querySelector('figcaption'), sec = borne(+p.s || 7, 3, 30);
@@ -194,10 +202,12 @@ const OPTS = [
  ['pas','Marche','Balancement du pas',PC(0,100,10,' %')], ['ralenti','Marche','Regarder les monuments',true,'la vue se tourne vers le lieu, le tapis garde sa vitesse'],
  ['trajets','Visite','Changer de trajet','bouton','Trajets'], ['survol','Visite','Survol au départ',true,'avant que le tapis ne démarre'], ['voix','Visite','Voix',true,'lieux et passages'], ['fant','Visite','Fantôme',true,'votre meilleur passage sur ce trajet'], ['seances','Visite','Séance fractionnée','bouton','Mes séances','vos séances Coach T31, la balade en décor'],
  ['photo','Visite','Photo des lieux',true,'avec internet'], ['photot','Visite','Durée de la photo',PC(3,20,1,' s')], ['photod','Visite','Elle apparaît avant',PC(50,400,25,' m')], ['but','Visite','Étape du jour',[[0,'Tout le trajet'],[1,'1 km'],[2,'2 km'],[3,'3 km'],[4,'4 km']],'au prochain départ ; au bout, le tapis ralentit puis s\'arrête'], ['gpx','Visite','GPX du trajet','bouton','Enregistrer'],
+ ['an','Anecdotes','Raconter des anecdotes',true,'sur les lieux traversés, sans répétition'], ['anth','Anecdotes','Sujets',[['tout','Tous'],['hist','Histoire et culture'],['amus','Insolite et faits divers']]], ['anfreq','Anecdotes','Une toutes les',PC(1,15,1,' min')], ['anvoix','Anecdotes','Lire à voix haute',true,'si les annonces vocales sont activées dans l\'appli'], ['anecs','Anecdotes','','anecs'],
  ['bruit','Son','Bruits du lieu',true], ['vol','Son','Volume des bruits',PC(10,100,5,' %')], ['mus','Son','Musique',true,'composée par l\'appli'], ['air','Son','Air',() => airs], ['vmus','Son','Volume de la musique',PC(5,100,5,' %')], ['radio','Son','Radio en direct',() => X.radios(),'avec internet ; elle coupe la musique'], ['rvol','Son','Volume de la radio',PC(5,100,5,' %')],
- ['c_vue','Carte','Afficher',[['non','La vue 3D'],['oui','La carte']]], ['c_mode','Carte','Carte',[['3d','En relief'],['2d','À plat']]], ['c_relief','Carte','Relief',X.RELIEFS.map(v => [v, '×' + nb(v)]),'',() => X.GS().mode === '3d'], ['c_base','Carte','Fond de carte',Object.entries(X.BASES).map(([k, b]) => [k, b.n]),'IGN ne couvre que la France'], ['centre','Carte','Carte déplacée au doigt','bouton','Recentrer'],
+ ['c_vue','Carte','Afficher',[['non','La vue 3D'],['oui','La carte']]], ['c_mode','Carte','Carte',[['3d','En relief'],['2d','À plat']]], ['c_relief','Carte','Relief',X.RELIEFS.map(v => [v, '×' + nb(v)]),'',() => X.GS().mode === '3d'], ['c_suivi','Carte','Suivi',[['dos','Derrière vous'],['nord','Nord en haut'],['libre','Carte libre']],'pincer ou incliner la carte règle aussi le suivi'], ['c_dist','Carte','Distance du suivi',PC(60,3000,20,' m'),'',() => X.GS().suivi !== 'libre'], ['c_angle','Carte','Angle du suivi',PC(0,80,5,'°'),'',() => X.GS().suivi !== 'libre' && X.GS().mode === '3d'],
+ ['c_fin','Carte','Finesse des vues aériennes',X.FINESSES,'plus fine : plus d\'images à charger, moins fluide'], ['c_base','Carte','Fond de carte',Object.entries(X.BASES).map(([k, b]) => [k, b.n]),'IGN ne couvre que la France'], ['centre','Carte','Carte déplacée au doigt','bouton','Recentrer'],
  ['plan','Plan','Orientation',[['tourne','Tourne avec vous'],['nord','Nord en haut'],['entier','Trajet entier']]], ['zoom','Plan','Largeur visible',PC(200,2000,100,' m')],
- ['fenetres','Fenêtres','','fenetres'], ['seance','Séance','','seance']], LIBRES = ['fant','radio','rvol','c_mode','c_relief','c_base','centre','plan','zoom','fenetres','seance']; // réglages d'un parcours GPX importé, qui n'a pas de vue 3D
+ ['fenetres','Fenêtres','','fenetres'], ['seance','Séance','','seance']], LIBRES = ['fant','radio','rvol','c_mode','c_relief','c_suivi','c_dist','c_angle','c_fin','c_base','centre','plan','zoom','fenetres','seance']; // réglages d'un parcours GPX importé, qui n'a pas de vue 3D
 const opts = () => X.wk() ? OPTS : OPTS.filter(o => LIBRES.includes(o[0])), RUBS = () => [...new Set(opts().map(o => o[1]))];
 const valeur = (o, k) => k === 'c_vue' ? (X.enCarte() ? 'oui' : 'non') : k.startsWith('c_') ? X.GS()[k.slice(2)] : o[k];
 const champ = o => o.fov || ($('#lfit').clientWidth < $('#lfit').clientHeight ? 74 : 62); // sans réglage, la vue 3D choisit selon la forme de l'écran
@@ -206,7 +216,8 @@ function pan(){
   const d = $('#pepan'); if (!d) return; d.hidden = !volet; if (!volet) return; const RUB = RUBS(); if (!RUB.includes(rub)) rub = RUB[0]; const o = X.WS(), y = d.dataset.r === rub ? d.scrollTop : 0; d.dataset.r = rub;
   const ligne = ([k, , n, t, aide, si]) => { if (si && typeof si === 'function' && !si(o)) return ''; const lab = x => `<span>${x}${aide && t !== 'bouton' ? `<small>${aide}</small>` : ''}</span>`;
     if (t === 'fenetres') return `<label><span>Verrouiller<small>rien ne peut être déplacé</small></span><input type="checkbox" data-r="verrou" ${P().verrou ? 'checked' : ''}></label><label><span>Transparence : <output>${P().op} %</output></span><input type="range" min="0" max="100" step="5" data-t="tout" value="${P().op}"></label>${choixDisp()}<div class="li" style="margin-top:12px"><button data-b="modifier" class="primary">Modifier les fenêtres</button></div>`;
-    if (t === 'fov') return `<label><span>Champ de vision : <output>${champ(o)}°</output><small>petit : effet de zoom ; grand : vue large, impression d'aller plus vite</small></span><input type="range" min="40" max="100" step="1" data-r="fov" value="${champ(o)}"></label>${o.fov ? '<div class="li"><button data-b="fov0">Champ de vision d\'origine</button></div>' : ''}`;
+    if (t === 'fov') return `<label><span>Champ de vision : <output>${champ(o)}°</output><small>petit : effet de zoom ; grand : vue large ; au-delà de 100°, image courbe comme un objectif très grand angle, plus lourde à calculer</small></span><input type="range" min="40" max="200" step="5" data-r="fov" value="${champ(o)}"></label>${o.fov ? '<div class="li"><button data-b="fov0">Champ de vision d\'origine</button></div>' : ''}`;
+    if (t === 'anecs') { X.anecCompte().then(([a, b]) => { const e = $('#ancpt'); if (e) e.textContent = b ? `${a} racontée${a > 1 ? 's' : ''} sur ${b} pour ce trajet.` : 'Pas d\'anecdote ici : ce monde est imaginaire.'; }); return '<p id="ancpt"></p><div class="li"><button data-b="anmaint" class="primary">En raconter une maintenant</button><button data-b="anoubli">Tout reprendre du début</button></div>'; }
     if (t === 'seance') return '<div class="li col"><button data-b="lient">' + (X.liens().tapis ? 'Tapis connecté' : 'Connecter le tapis') + '</button><button data-b="lienc">' + (X.liens().cardio ? 'Cardio connecté' : 'Connecter le cardio') + '</button><button data-b="etapes">Voir les étapes</button><button data-b="verrouiller">Verrouiller l\'écran</button><button data-b="vocales">Commandes vocales</button>' + (L.sess.gpx ? '' : '<button data-b="classique">Écran classique, sans balade</button>') + '</div>';
     if (t === 'fins') return '<h4>Plus fluide à gauche, plus beau à droite</h4>' + FINS.CURSEURS.map(([c, nom, info, a, b, s, dit, cout]) => { const v = finDe(o, c), q = [info, cout > 2 ? 'pèse beaucoup sur la fluidité' : ''].filter(Boolean).join(', ');
       return `<label><span>${nom} : <output>${dit(v)}</output>${q ? `<small>${q}</small>` : ''}</span><input type="range" min="${a}" max="${b}" step="${s}" data-r="${c}" value="${v}"></label>`; }).join('');
@@ -214,7 +225,7 @@ function pan(){
     if (t === 'bouton') return `<div class="ligne"><span>${n}${si && typeof si === 'string' ? `<small>${si}</small>` : ''}</span><button data-b="${k}">${aide}</button></div>`;
     if (t === true) return `<label>${lab(n)}<input type="checkbox" data-r="${k}" ${o[k] ? 'checked' : ''}></label>`;
     if (t === 'date') return `<label>${lab(n)}<input type="datetime-local" data-r="date" value="${esc(o.date)}"></label>`;
-    if (t.u) { const v = k === 'vp' ? o.v : k === 'vol' ? Math.round(o.vol*100) : o[k]; return `<label><span>${n} : <output>${nb(v)}${t.u}</output></span><input type="range" min="${t.a}" max="${t.b}" step="${t.s}" data-r="${k}" value="${v}"></label>`; }
+    if (t.u) { const v = k === 'vp' ? o.v : k === 'vol' ? Math.round(o.vol*100) : k.startsWith('c_') ? valeur(o, k) : o[k]; return `<label><span>${n} : <output>${nb(v)}${t.u}</output></span><input type="range" min="${t.a}" max="${t.b}" step="${t.s}" data-r="${k}" value="${v}"></label>`; }
     const l = (typeof t === 'function' ? t() : t).slice(), v = valeur(o, k); if (k === 'v' && !l.some(x => x[0] === v)) l.push([v, `Personnelle, ${nb(v)} km/h`]);
     return `<label>${lab(n)}<select data-r="${k}">${l.map(x => `<option value="${esc(x[0])}" ${String(x[0]) === String(v) ? 'selected' : ''}>${esc(x[1])}</option>`).join('')}</select></label>`; };
   d.innerHTML = `<div class="t"><b>Réglages <small>version ${X.VERSION}</small></b><button data-b="ferme">Fermer</button></div><div class="cats">${RUB.map(r => `<button data-rub="${r}" aria-pressed="${r === rub}">${r}</button>`).join('')}</div><div class="corps">${(rub === 'Image' || rub === 'Rendu 3D') && X.enCarte() ? '<p>La carte est affichée : ces réglages se verront sur la vue 3D.</p>' : ''}${opts().filter(o_ => o_[1] === rub).map(ligne).join('')}${rub === 'Image' && place ? `<p>${esc(place)}</p>` : ''}</div>`;
@@ -224,7 +235,7 @@ function ouvre(r){ mod = false; barre(); volet = true; rub = r; poser(); pan(); 
 function ferme(){ volet = false; pan(); }
 function regle(t){ // un réglage du volet vient de changer
   const k = t.dataset.r, o = X.WS(), v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? +t.value : t.value;
-  if (k === 'c_vue') { X.carte(v === 'oui'); outils(); return; } if (k.startsWith('c_')) return X.carteRegle(k.slice(2), v);
+  if (k === 'c_vue') { X.carte(v === 'oui'); outils(); return; } if (k.startsWith('c_')) { X.carteRegle(k.slice(2), v); return pan(); }
   if (k === 'verrou') { P().verrou = v; return X.save(); }
   if (k.startsWith('q_')) { for (const c of FINS.CURSEURS) o[c[0]] = finDe(o, c[0]); o.qual = 'perso'; o[k] = v; X.save(); X.poste({opt:X.options()}); return; } // toucher un curseur passe la qualité à « Personnalisée »
   if (k === 'qual' && v === 'perso') for (const c of FINS.CURSEURS) o[c[0]] = finDe(o, c[0]);
@@ -241,6 +252,7 @@ function bouton(b){
   else if (b === 'etapes') $('#lsteplist').click(); else if (b === 'verrouiller') { ferme(); $('#llock').click(); } else if (b === 'vocales') X.voiceHelp();
   else if (b === 'classique') { volet = false; X.ecranClassique(); } else if (b === 'centre') X.recentre(); else if (b === 'fov0') { X.WS().fov = 0; X.save(); X.poste({opt:X.options()}); pan(); } else if (b === 'lient' || b === 'lienc') { if (!X.liens()[b === 'lient' ? 'tapis' : 'cardio']) X.connecte(b === 'lient' ? 'tapis' : 'cardio'); } else if (b === 'allure') { X.reallure(); X.toast('Nouvelle allure envoyée au tapis.'); pan(); }
   else if (b === 'essai') { X.toast('Réglage de l\'image, dix secondes au plus.'); X.WS().qual = 'auto'; X.save(); ferme(); X.poste({essai:1}); }
+  else if (b === 'anmaint') X.anecdote(true); else if (b === 'anoubli') { X.anecOublie(); pan(); }
   else if (b === 'gpx') X.gpx(); else if (b === 'trajets') { if (!non()) X.abandon('balades'); } else if (b === 'seances') { if (!non()) X.abandon('live'); }
 }
 
@@ -268,8 +280,9 @@ function monte(){ // appelé après chaque affichage de l'écran
   b.addEventListener('pointermove', e => { if (!tire) return; b.style.left = borne(e.clientX - tire.x - tire.q.left + b.offsetWidth/2, b.offsetWidth/2, tire.q.width - b.offsetWidth/2) + 'px'; b.style.top = borne(e.clientY - tire.y - tire.q.top, 0, tire.q.height - 60) + 'px'; });
   for (const t of ['pointerup','pointercancel']) b.addEventListener(t, () => tire = null);
   for (const e_ of [b, d]) { e_.addEventListener('click', e => { const x = e.target.closest('button'); if (!x) return; const s = x.dataset; if (s.rub) { rub = s.rub; return pan(); } if (clicFen(s)) { if (volet) pan(); return; } if (s.b) bouton(s.b); });
-    e_.addEventListener('input', e => { const t = e.target; if (t.dataset.t) return transp(t, t.dataset.t); if (t.type === 'range') { const k = t.dataset.r, f = FINS.CURSEURS.find(c => c[0] === k); t.closest('label').querySelector('output').textContent = f ? f[6](+t.value) : k === 'fov' ? t.value + '°' : nb(t.value) + OPTS.find(o => o[0] === k)[3].u; if (k === 'fov') X.poste({opt:{fov:+t.value}}); } });
+    e_.addEventListener('input', e => { const t = e.target; if (t.dataset.t) return transp(t, t.dataset.t); if (t.type === 'range') { const k = t.dataset.r, f = FINS.CURSEURS.find(c => c[0] === k); t.closest('label').querySelector('output').textContent = f ? f[6](+t.value) : k === 'fov' ? t.value + '°' : nb(t.value) + OPTS.find(o => o[0] === k)[3].u; if (k === 'fov') X.poste({opt:{fov:+t.value}}); if (k.startsWith('c_')) X.carteRegle(k.slice(2), +t.value, true); } });
     e_.addEventListener('change', e => { const t = e.target; if (t.dataset.t) { X.save(); return; } if (!t.dataset.r) return; regle(t); if (t.type !== 'range' || t.dataset.r === 'vp' || t.dataset.r === 'fov' || t.dataset.r.startsWith('q_')) { pan(); const n = d.querySelector(`[data-r="${t.dataset.r}"]`); if (n) n.focus({preventScroll:true}); } }); }
+  $('#peanec').onclick = e => { const n = e.target.dataset.n; if (n === 'autre') X.anecdote(true); else if (n === 'ferme') $('#peanec').hidden = true; };
   $('#pevue').onclick = () => $('#pevue').hidden = true;
   etat(); outils(); X.fitLive(); poser();
 }
@@ -279,5 +292,6 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && $('#modal').hidden 
 addEventListener('hashchange', etat); window.t31PeRetour = retour;
 return {html, monte, etat, poser, dessine, photo, neuve(){ barres = false; }, enPlein:() => CORPS.classList.contains('pe'),
   pret(d){ lieux = (d.lieux || []).slice().sort((a, b) => a[1] - b[1]); if (d.airs) airs = d.airs; place = d.place || ''; prevu = ''; X.poste({photos:1}); plan(); if (volet) pan(); dessine(); },
+  anecdote, lieux:() => lieux, refait(){ if (volet && rub === 'Carte') pan(); },
   place(t){ place = t; if (volet) pan(); }, AMBS};
 };

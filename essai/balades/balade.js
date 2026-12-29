@@ -13,10 +13,11 @@ import {VOYAGES,morceau,carnet,carteMonde,trouve} from './carnet.js';
 import {faune} from './faune.js';
 import {chargerPhotos,photo,credit} from './photos.js';
 import {chaine} from './rendu.js';
-import {GPU,chaineGPU,suivreTextures} from 'moteur-gpu';
+import {chaineLarge} from './large.js';
+import {GPU,chaineGPU,chaineLargeGPU,suivreTextures} from 'moteur-gpu';
 import {PRESETS,CURSEURS,CLES,BORNES,OMBRES,dessinerCurseurs} from './qualite.js';
 import {facadesRelief} from './relief.js';
-import {chargerPietons,marcheur,passants} from './pietons.js';
+import {chargerPietons,marcheur,passants,cycle,MARCHE,ARRET,COURSE} from './pietons.js';
 import {refaireOmbres,matieres,AMB,ambiance,eclairer,uVille} from './monde.js';
 import {journee,moment,affluence} from './heure.js';
 import {gpx,horaire,enregistrer} from './gpx.js';
@@ -39,7 +40,7 @@ const OPT={amb:'lieu',meteo:'clair',date:'',sais:'automne',dvoit:100,dpiet:100,a
 if(OPT.vue==='sol'||!VUES.some(v=>v[0]===OPT.vue))OPT.vue='yeux';if(!OPT.auto2){OPT.amb='lieu';OPT.auto2=1}
 const garderOpt=()=>garde_('ny-reglages',JSON.stringify(OPT));const har=n=>(location.hash.match(new RegExp('[&#]'+n+'=(\\w+)'))||[])[1];if(TAPIS)Object.assign(OPT,{amb:har('amb')||'jour',sais:'ete',meteo:har('met')||'clair',jourv:har('jour')||'non',vue:har('vue')||'yeux',photo:har('photo')!=='0',photot:7,photod:150,mus:false,survol:false,voix:false,fant:false,but:0});
 // réglages reçus de Coach T31 (adresse, puis messages) : seulement ceux-ci, du même type que l'actuel et dans leurs bornes
-const PERMIS={amb:0,meteo:0,date:0,sais:0,jourv:0,dvoit:[0,200],dpiet:[0,200],faune:0,vue:0,fov:[0,110],qual:0,...BORNES,ips:0,palier:[-1,9],bat:0,pas:[0,100],ralenti:0,survol:0,photo:0,photot:[2,30],photod:[20,600],vol:[0,1],air:0,vmus:[0,100],plan:0,zoom:[100,4000]},
+const PERMIS={amb:0,meteo:0,date:0,sais:0,jourv:0,dvoit:[0,200],dpiet:[0,200],faune:0,vue:0,fov:[0,200],qual:0,...BORNES,ips:0,palier:[-1,9],bat:0,pas:[0,100],ralenti:0,survol:0,photo:0,photot:[2,30],photod:[20,600],vol:[0,1],air:0,vmus:[0,100],plan:0,zoom:[100,4000]},
  prendre=q=>Object.keys(q||{}).filter(k=>{const v=q[k],b=PERMIS[k];if(b===undefined||typeof v!==typeof OPT[k]||v===OPT[k]||b&&!(v>=b[0]&&v<=b[1]))return false;OPT[k]=v;return true});
 if(TAPIS)try{prendre(JSON.parse(decodeURIComponent((location.hash.match(/&opt=([^&]+)/)||[])[1]||'%7B%7D')))}catch{}
 if(FIXE){const h=n=>(location.hash.match(new RegExp(n+'=(\\w+)'))||[])[1];Object.assign(OPT,{amb:h('amb')||'jour',meteo:h('met')||'clair',date:(h('t')||'').replace(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)$/,'$1-$2-$3T$4:$5'),dvoit:+(h('dv')||100),dpiet:+(h('dp')||100),sais:h('sais')||'automne',qual:h('q')||'max',...Object.fromEntries(CLES.filter(h).map(k=>[k,+h(k)])),vue:'yeux',survol:false,voix:false,sons:false,mus:false,fant:false})}
@@ -69,7 +70,9 @@ const NIV=['eco','eq','max'];let niv=1,image=null,RAT=Math.min(devicePixelRatio|
 // Q : valeurs des curseurs en vigueur, celles du niveau ou celles de la personne
 let Q=PRESETS.eq;const perso=()=>OPT.qual==='perso',ratioVoulu=()=>Math.max(.5,Math.min(3,RAT*Q.q_def/100*reduit));
 function qualite(n){niv=n;Q=perso()?Object.fromEntries(CLES.map(k=>[k,+OPT[k]])):{...PRESETS[NIV[n]]};if(FIXE)for(const k of CLES)if(har(k))Q[k]=+har(k);if(!perso())for(const k of CLES)OPT[k]=Q[k];monterImage();ombres();DENS.veg=Q.q_veg/100;ratio=ratioVoulu();ARBRES?.()}
-function monterImage(){image?.fin();image=GPU?chaineGPU(rendu,Q):chaine(rendu,!Q.q_lum,Q.q_lis?4:0);if(Q.q_ref<2){uVille.uEnvOn.value=0;uVille.uEnv.value=VIDE}rx=1e9}
+// au-delà de 100°, une perspective étire les bords : une autre chaîne d'image réunit cinq vues
+let LARGE=false;const champLarge=()=>OPT.fov>100;
+function monterImage(){image?.fin();LARGE=champLarge();image=LARGE?GPU?chaineLargeGPU(rendu):chaineLarge(rendu,Q.q_lis?4:0):GPU?chaineGPU(rendu,Q):chaine(rendu,!Q.q_lum,Q.q_lis?4:0);if(LARGE)image.champ(OPT.fov);if(Q.q_ref<2){uVille.uEnvOn.value=0;uVille.uEnv.value=VIDE}rx=1e9}
 function ombres(){const[t,r]=OMBRES[Q.q_omb],s=soleil.shadow;if(s.mapSize.x===t&&s.camera.right===r)return;Object.assign(s.camera,{left:-r,right:r,top:r,bottom:-r});s.camera.updateProjectionMatrix();if(s.mapSize.x!==t){s.mapSize.setScalar(t);if(GPU)s.map?.setSize(t,t);else{s.map?.dispose();s.map=null}}RO=r;rendu.shadowMap.needsUpdate=true;if(GPU)s.needsUpdate=true}
 let ARBRES=null;
 
@@ -108,12 +111,12 @@ async function charger(id,suite=null){pret=false;arreterVol();const J=TRAJETS.fi
  surP=s=>{s=Math.max(0,Math.min(LG,s));let a=0,b=NP-1;while(b-a>1){const m=a+b>>1;cu[m]<=s?a=m:b=m}const k=(s-cu[a])/(cu[b]-cu[a]||1);return[X0[a]*(1-k)+X0[b]*k,Z0[a]*(1-k)+Z0[b]*k]};
  const HP=ponts[3];altR=NI?s=>nature_.hautChemin(...surP(s)):s=>{for(const[a,b,y]of HP)if(s>=a&&s<=b){const u=Math.min(y.length-1.001,(s-a)/2),i=Math.floor(u);return(y[i]+(y[i+1]-y[i])*(u-i))/20}return altSol(...surP(s))};
  DITS=conf.DITS.map(([s,t])=>({s,t}));LIEUX=conf.LIEUX;
- const maj=[arbres(NI?[...ARB,...nature_.ARB]:ARB.filter(a=>a[4]!==5),scene,conf),palmiers(ARB,scene,conf)],mM=mobilier(MOB,scene,conf),mE=enseignes(ENS,PLQ,scene),mV=voitures(rue[4],rue[3],autos,scene,()=>[Math.min(1,OPT.dvoit/100),OPT.dvoit/100*AFF.voit],conf),mG2=passants(rue[5],rue[6]||[],scene,{rare:conf.rare||.6,sac:conf.nat?.8:.14,chaud:AMB.sais==='ete'&&!AMB.plu&&!AMB.nei,densite:()=>OPT.dpiet/100*AFF.piet,moi:()=>VU.loin&&!vol?{x:o.x,y:o.y,z:o.z,cap:o.cap,ph:pasPh}:null});ARBRES=()=>maj[0](cam.position.x,cam.position.z,true);suivre=[REL,...(nature_?[nature_.suivre]:[]),(x,z)=>maj[0](x,z),(x,z)=>maj[1](x,z),...(NI?[]:[pelouses(scene,mobile)]),mM,mE,mV,mG2,faune(scene,conf,{surP,capP,LG,mer:!!(HZ&&conf.hor.mer),parcs:PARCS.length,nuit:()=>AMB.nui>.8,pluie:()=>AMB.plu+AMB.nei>0,actif:()=>OPT.faune})];
+ const maj=[arbres(NI?[...ARB,...nature_.ARB]:ARB.filter(a=>a[4]!==5),scene,conf),palmiers(ARB,scene,conf)],mM=mobilier(MOB,scene,conf),mE=enseignes(ENS,PLQ,scene),mV=voitures(rue[4],rue[3],autos,scene,()=>[Math.min(1,OPT.dvoit/100),OPT.dvoit/100*AFF.voit],conf),mG2=passants(rue[5],rue[6]||[],scene,{rare:conf.rare||.6,sac:conf.nat?.8:.14,chaud:AMB.sais==='ete'&&!AMB.plu&&!AMB.nei,densite:()=>OPT.dpiet/100*AFF.piet,moi:()=>VU.loin&&!vol?{x:o.x,y:o.y,z:o.z,cap:o.cap,...pose_(sG,vG)}:null});ARBRES=()=>maj[0](cam.position.x,cam.position.z,true);suivre=[REL,...(nature_?[nature_.suivre]:[]),(x,z)=>maj[0](x,z),(x,z)=>maj[1](x,z),...(NI?[]:[pelouses(scene,mobile)]),mM,mE,mV,mG2,faune(scene,conf,{surP,capP,LG,mer:!!(HZ&&conf.hor.mer),parcs:PARCS.length,nuit:()=>AMB.nui>.8,pluie:()=>AMB.plu+AMB.nei>0,actif:()=>OPT.faune})];
  nEcr=0;if(id==='village'){nEcr=ecrans(bat,scene,temps);monuments(scene,(ponts[2].filter(w=>w[1]===0).sort((a,b)=>b[2].length-a[2].length)[0]||[1300])[0]/100)}ouvrages(conf.mon||[],scene);if(id==='village'||id==='midtown'||id==='downtown')vapeur(surP,scene,temps);
  VU.raz();spectre=marcheur(scene,'#dff1ff',.5);
  POIS=conf.POI.map(p=>({n:p[0],s:p[3]}));gL=0;LP=POIS.map((p,i)=>{const q=conf.POI[i],L=LIEUX.find(l=>l[0]===p.n)||LIEUX.reduce((a,l)=>Math.hypot(l[1]-q[1],l[2]-q[2])<Math.hypot(a[1]-q[1],a[2]-q[2])?l:a,LIEUX[0]||[0,q[1],q[2],40]),ok_=Math.hypot(L[1]-q[1],L[2]-q[2])<120,[sx,sz]=surP(p.s),x=ok_?L[1]:q[1],z=ok_?L[2]:q[2];return{n:p.n,s:p.s,x,z,r:ok_?Math.min(130,L[3]):40,ext:Math.hypot(x-sx,z-sz)>14}});profilPret();passages();fondPlans();document.querySelectorAll('[data-km]').forEach(e=>e.textContent=fr(conf.km));document.querySelectorAll('[data-titre]').forEach(e=>e.textContent=conf.titre);
  $('avancement').max=Math.floor(LG);garde_('ny-trajet',id);guide=false;sG=0;dit=-1;nomA='';
- const garde=suite??(FIXE||TAPIS?0:+garde_(cle())||0),rep=garde>30&&garde<LG-30;allerA(rep?garde:0,false);if(!rep){o.inc=.1;if(conf.regard){o.cap=Math.atan2(conf.regard[0]-o.x,o.z-conf.regard[1]);o.inc=.35}}
+ const garde=suite??(FIXE||TAPIS?0:+garde_(cle())||0),rep=garde>30&&garde<LG-30;allerA(rep?garde:0,false);if(!rep){o.inc=.1;if(conf.regard&&!TAPIS){o.cap=Math.atan2(conf.regard[0]-o.x,o.z-conf.regard[1]);o.inc=.35}}
  $('etat').textContent='Dernières finitions…';await souffle();cadrer();await image.preparer(scene,cam);dessiner();pret=true;afficherOpt();$('attente').style.opacity=0;setTimeout(()=>{if(pret)$('attente').hidden=true},650);montrer();
  if(suite!==null)return;const ici_=MO?`${surPlace()} Pour changer : Réglages. `:'';if(rep)dire(ici_+'La visite reprend au dernier point atteint. Tirez le curseur de la courbe pour revenir au départ.',9000);else dire(ici_+(mobile?'Lancez la visite, ou touchez le sol pour avancer et glissez pour regarder.':'Lancez la visite, ou marchez avec les flèches et glissez pour regarder.'),11000)}
 const cle=()=>C.id==='village'?'ny-position':'ny-position-'+C.id;
@@ -132,6 +135,10 @@ let tt;const parole=self.speechSynthesis,parler=t=>{if(!OPT.voix||!parole)return
 function dire(t,ms=8000,voix=false){if(TAPIS){if(voix)versAppli({texte:t});return}if(voix){parole?.cancel();parler(t)}const q=F.D[innerWidth<innerHeight?'debout':'couche'].info,b=$('f_info').getBoundingClientRect();$('texte').style.top=(q&&b.top<innerHeight*.4?b.bottom+10:12)+'px';$('texte').textContent=t;$('texte').style.opacity=1;clearTimeout(tt);tt=setTimeout(()=>$('texte').style.opacity=0,ms)}
 // lieu le plus proche le long du parcours, et sa position si elle est connue
 let LP=[],gL=0;const lieuProche=()=>{let b=null;for(const p of LP){const d=Math.abs(p.s-sG);if(d<260&&(!b||d<b.d))b={...p,d}}return b};
+// direction du trajet là où l'on est : la vue reste dans l'axe de la marche et ne tourne que lorsque le chemin tourne
+const axe=s=>{const[ax,az]=surP(Math.min(LG,s+4)),[bx,bz]=surP(Math.max(0,Math.min(s-1.5,LG-5.5)));return Math.atan2(ax-bx,-(az-bz))};
+// silhouette (la vôtre ou le fantôme) : le pas suit la distance, donc les pieds ne glissent pas
+let court=false;const pose_=(s,v)=>{court=v>(court?1.95:2.1);const f=v<.15?ARRET:court?COURSE:MARCHE;return{fa:f,ph:f===ARRET?horl*.2:guide?s/cycle(f):pasPh}};
 function regardLieu(dt){const l=lieuProche();let v=0;if(OPT.ralenti&&vit<=3&&l&&l.d<60&&l.ext&&pid===null){const a=ec(Math.atan2(l.x-o.x,-(l.z-o.z)),o.cap);v=Math.max(-.6,Math.min(.6,a))*(1-l.d/60)*Math.min(1,Math.hypot(l.x-o.x,l.z-o.z)/25)}gL+=(v-gL)*Math.min(1,dt*.9)}
 
 let guide=false,sG=0,dC=0,dI=0,rep=0,dit=-1,but=null,tenu=false;const tou={};
@@ -322,7 +329,7 @@ function fiche(p){$('ftitre').textContent=p.n;const L=DITS.map(d=>[Math.abs(d.s-
 
 // ---- image ----
 let ratio=RAT,ox=1e9,oz=0,horl=0;
-function cadrer(){const w=innerWidth,h=innerHeight;ratio=ratioVoulu();rendu.setPixelRatio(ratio);rendu.setSize(w,h,false);cam.aspect=w/h;cam.fov=OPT.fov>=30?OPT.fov:w<h?74:62;   // champ vertical en degrés ; 0 : selon la forme de l'écran
+function cadrer(){const w=innerWidth,h=innerHeight;ratio=ratioVoulu();rendu.setPixelRatio(ratio);rendu.setSize(w,h,false);cam.aspect=w/h;cam.fov=OPT.fov>=30?Math.min(100,OPT.fov):w<h?74:62;if(LARGE!==champLarge())monterImage();if(LARGE)image.champ(OPT.fov);   // champ vertical en degrés ; 0 : selon la forme de l'écran
  cam.updateProjectionMatrix();profil(true)}
 addEventListener('resize',cadrer);
 const V={x:0,y:0,z:0};
@@ -332,16 +339,16 @@ function dessiner(dt=0){horl+=dt;temps.value=horl%2000;let cap=o.cap+dC,inc=o.in
   if(!VU.loin&&guide&&OPT.pas&&vG>.3&&!calme){const b=balance(pasPh,Math.min(kmh(),vG*3.6),OPT.pas*Math.min(1,3/Math.max(1,vit)));V.y+=b.y;V.x+=Math.cos(cap)*b.x;V.z+=Math.sin(cap)*b.x;inc+=b.i;roul=b.r}else roul=0}
  cam.position.set(V.x,V.y,V.z);cam.rotation.set(inc,-cap,vol?0:roul,'YXZ');
  if(vol){if(Math.hypot(V.x-ox0,V.z-(vol.oz||0))>70){ox0=V.x;vol.oz=V.z;for(const f of suivre)f(V.x,V.z,dt,cap)}}else for(const f of suivre)f(o.x,o.z,dt,o.cap);
- pasPh+=dt*(guide?vG>.15?cadence(Math.min(14,vG*3.6)):0:but?.95:0);if((FA||TAPIS)&&guide&&ecart!==null&&Math.abs(ecart)>3.5&&Math.abs(ecart)<220){const[x,z]=surP(gs);spectre?.(true,x,altR(gs),z,capP(gs),horl*.95)}else spectre?.(false);
+ pasPh+=dt*(guide?vG>.15?cadence(Math.min(14,vG*3.6)):0:but?.95:0);if((FA||TAPIS)&&guide&&ecart!==null&&Math.abs(ecart)>3.5&&Math.abs(ecart)<220){const[x,z]=surP(gs);const q=pose_(gs,Math.max(.5,vG));spectre?.(true,x,altR(gs),z,capP(gs),q.ph,q.fa)}else spectre?.(false);
  // l'ombre fine suit le regard, calée sur ses propres pixels
  const a=vol?cap:VU.active==='yeux'?o.cap+dC:VU.active==='face'?o.cap+Math.PI:o.cap,cxs=o.x+Math.sin(a)*RO*.55,czs=o.z-Math.cos(a)*RO*.55,g=RO/8;ox=Math.round(cxs/g)*g;oz=Math.round(czs/g)*g;soleil.target.position.set(ox,Math.max(terrain(ox,oz),o.y-6),oz);soleil.position.copy(SOL).multiplyScalar(85).add(soleil.target.position);soleil.target.updateMatrixWorld();
- imgs++;if(!(imgs%(Q.q_omb<3?2:1))){rendu.shadowMap.needsUpdate=true;if(GPU)soleil.shadow.needsUpdate=true}if(Q.q_ref>1&&!vol)reflets();cam.updateMatrixWorld();habituer(cam,FIXE?0:dt);image(scene,cam,temps.value)}
+ imgs++;if(!(imgs%(Q.q_omb<3?2:1))){rendu.shadowMap.needsUpdate=true;if(GPU)soleil.shadow.needsUpdate=true}if(Q.q_ref>1&&!vol)reflets();cam.updateMatrixWorld();habituer(cam,FIXE?0:dt);image(scene,cam,temps.value,FIXE)}
 let roul=0,imgs=1,tl=0,av=0,tm=0,tmi=0,moy=20,tq=0,rate2=0,vuV=0;
 let ipsN=0,ipsT=0;
 function pas(t){if(OPT.bat&&t-av<31)return;const reel=t-av;if(OPT.ips&&reel>0&&reel<1000){ipsN++;ipsT+=reel;if(ipsT>700){$('f_ips').textContent=Math.round(ipsN*1000/ipsT)+' images/s, '+(GPU?'WebGPU':'WebGL')+', '+rendu.domElement.width+' x '+rendu.domElement.height;ipsN=ipsT=0}}const dt=Math.max(0,Math.min(.1,reel/1000||.016));av=t;let bouge=false;
  if(!pret||ouvert())return;
  if(vol){vol.t+=dt;if(vol.t>=9.2)arreterVol()}const dtv=TAPIS?Math.max(0,Math.min(1,reel/1000||.016)):dt;if(TAPIS&&!tenu)suivreTapis(dtv);const sA=sG;   // dtv : sur un appareil lent, la vue garde la vitesse du tapis
- if(guide&&!tenu){if(!TAPIS){let v=VB*vit*facteur(penteA(sG),kmh(),OPT.adapt);const l=lieuProche();if(OPT.ralenti&&!SEA?.actif&&vit<=3&&l&&l.d<45)v*=.55+.45*l.d/45;v*=SEA?.facteur??1;vG+=(v-vG)*Math.min(1,dt*1.6)}sG=Math.max(0,Math.min(LG,sG+dtv*vG));approche(sA,sG);if(!TAPIS)suivreSeance(sA,sG,dt);const[x,z]=surP(sG),c0=capP(sG),c=c0+.6*ec(capP(Math.min(LG,sG+10+vG*2.2)),c0);o.x=x;o.z=z;o.cap+=ec(c,o.cap)*Math.min(1,dt*(1.1+.4*vG));regardLieu(dt);o.inc+=(.07-o.inc)*dt;
+ if(guide&&!tenu){if(!TAPIS){let v=VB*vit*facteur(penteA(sG),kmh(),OPT.adapt);const l=lieuProche();if(OPT.ralenti&&!SEA?.actif&&vit<=3&&l&&l.d<45)v*=.55+.45*l.d/45;v*=SEA?.facteur??1;vG+=(v-vG)*Math.min(1,dt*1.6)}sG=Math.max(0,Math.min(LG,sG+dtv*vG));approche(sA,sG);if(!TAPIS)suivreSeance(sA,sG,dt);const[x,z]=surP(sG),c=axe(sG);o.x=x;o.z=z;o.cap+=ec(c,o.cap)*Math.min(1,dtv*(1.5+.6*vG));regardLieu(dt);o.inc+=(.07-o.inc)*dt;
   if(pid===null&&t-rep>3500){dC=ec(dC,0);dC*=1-Math.min(1,dt*1.1);dI*=1-Math.min(1,dt*1.1)}
   if(dit+1<DITS.length&&sG>=DITS[dit+1].s)situer(true);if(t-tm>4000){tm=t;garde_(cle(),Math.round(sG))}
   if(sG>=LG&&!TAPIS){etatGuide(false);garde_(cle(),0);trajetFini()}bouge=true}
