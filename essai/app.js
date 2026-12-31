@@ -6,7 +6,7 @@ const ESSAI = true, KP = ESSAI ? 'coachT31essai.' : 'coachT31.';
 if (ESSAI) try { if (!localStorage.getItem(KP + 'copie')) { // premier lancement : copie des profils et réglages existants, sans rien modifier
   Object.keys(localStorage).filter(k => /^coachT31\.(users|v1)/.test(k)).forEach(k => localStorage.setItem(KP + k.slice(9), localStorage.getItem(k)));
   localStorage.setItem(KP + 'copie', '1'); } } catch(e) {}
-const VERSION = '1.6';
+const VERSION = '1.7';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS = ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'];
@@ -670,7 +670,7 @@ function startFromPlan(pd){ newLive(genSession(pd), pd.date); }
 function newLive(sess, planDate){
   if (!sess.gpx && S.decor && WALKS) { const w = WALKS.find(x => x.walk === S.decor); // séance au temps : la balade sert de décor, vitesses et pentes de la séance inchangées
     if (w) sess = {...sess, decor:{walk:w.walk, name:w.name, km:w.km, from:((S.walks || {})[w.walk] || {}).at || 0}}; }
-  Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, kcal:0, hrs:[], hrLine:[], track:[], ann10:0, lastBeep:null, elev:0, gT0:null, gtrack:[], gLastKm:0, d0:null, locked:false, outHi:0, outLo:0, testHrs:[], offV:0, offI:0, manualV:null, manualI:null, decV:0, alertAt:0, outAt:0, workV:[], startedAt:new Date().toISOString()});
+  Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, saut:0, kcal:0, hrs:[], hrLine:[], track:[], ann10:0, lastBeep:null, elev:0, gT0:null, gtrack:[], gLastKm:0, d0:null, locked:false, outHi:0, outLo:0, testHrs:[], offV:0, offI:0, manualV:null, manualI:null, decV:0, alertAt:0, outAt:0, workV:[], startedAt:new Date().toISOString()});
   PE.neuve(); location.hash = 'live'; if (location.hash === '#live') RENDER.live();
 }
 function loadLive(){ try { return JSON.parse(localStorage.getItem(LIVEKEY)); } catch(e) { return null; } }
@@ -718,10 +718,16 @@ async function pause(){
   if (BT.cp && S.settings.autoCtl) await ftms.pause();
   garderPos(); say('Pause.'); drawLive();
 }
+/* étape passée à la main : la balade avance jusqu'au début de la suivante. L.saut = kilomètres du trajet passés sans les marcher ; L.dist reste la distance vraiment faite */
+function passeEtape(){
+  const s = step(); if (!s || !L.sess.gpx && !L.sess.decor) return;
+  if (s.endKm != null) L.saut = (L.saut || 0) + Math.max(0, s.endKm - gd()); else if (L.sess.gpx) L.sess.gpx.warmKm = L.dist; else L.saut = (L.saut || 0) + Math.max(0, stepRem())*tgtV()/3600;
+}
 function nextStep(skip){
+  if (skip) passeEtape();
   L.idx++; L.stepT = 0; L.manualV = L.manualI = null; L.ann10 = 0; L.lastBeep = null;
   if (L.idx >= L.sess.steps.length) return finish();
-  announce(); applyStep(); drawLive(true);
+  announce(); applyStep(); drawLive(true); if (skip) { if (!L.running) follow(true); garderPos(); saveLive(); }
 }
 function onTick(){
   if (!L.running) return;
@@ -970,7 +976,7 @@ function shiftStep(sec){
   const nd = Math.max(L.stepT + 5, s.d + sec); L.sess.total += nd - s.d; s.d = nd; drawLive();
 }
 /* temps restant de l'étape : au chrono, ou à la distance pour un parcours GPX */
-const gd = () => L.dist - ((L.sess.gpx && L.sess.gpx.warmKm) || 0);
+const gd = () => L.dist + (L.saut || 0) - ((L.sess.gpx && L.sess.gpx.warmKm) || 0);
 /* vitesse de l'étape en cours : celle du tapis quand il a pris la consigne, sinon la consigne (départ, pause) */
 const libre = () => !!BT.tread && (!BT.cp || !S.settings.autoCtl || !!(BT.want && BT.want.v && BT.want.v.n >= 5)); // le tapis n'est pas piloté : seule sa vitesse compte
 function vitEtape(){ const v = curV(), c = tgtV(); return v > .5 && (libre() || v > .8*c) ? v : c; }
@@ -1399,7 +1405,7 @@ function decorHtml(){ return `<div class="decor" style="margin-top:12px"><label>
 function bindDecor(){ const f = () => document.querySelectorAll('.dsel').forEach(s => { s.onchange = () => { S.decor = s.value; if (s.value) S.settings.classique = false; save(); document.querySelectorAll('.dsel').forEach(o => o.value = s.value); }; });
   f(); if (!WALKS) loadWalks().then(() => { document.querySelectorAll('.decor').forEach(d => d.outerHTML = decorHtml()); f(); }).catch(() => {}); }
 const wk = () => (L.sess.gpx && L.sess.gpx.walk) || (L.sess.decor && L.sess.decor.walk);
-const walkKm = () => L.sess.gpx ? gpxKm() : (L.sess.decor.from + L.dist) % L.sess.decor.km;
+const walkKm = () => L.sess.gpx ? gpxKm() : (L.sess.decor.from + L.dist + (L.saut || 0)) % L.sess.decor.km;
 /* réglages des balades : lumière, météo, sons, radio */
 const WS = () => S.settings.balade && 'anfreq' in S.settings.balade ? S.settings.balade : (S.settings.balade = Object.assign({amb:'soir', met:'clair', date:'', jourv:'non', sais:'printemps', dvoit:60, dpiet:120, faune:true, qual:'max', fov:0, ips:false, palier:-1, bat:false, v:4.2, adapt:'effort', pas:40, survol:true, voix:true, fant:true, photot:7, photod:150, but:0, vol:.5, air:'lieu', vmus:25, plan:'tourne', pfond:'carte', zoom:2000,
   meteo:false, bruit:true, mus:true, radio:'', rvol:60, photo:true, vue:'yeux', an:true, anth:'tout', anfreq:3, anvoix:true}, S.settings.balade || {}, {ralenti:false})); // 1.5 : la vue reste dans l'axe du coureur, sauf si « Regarder les monuments » est coché ensuite
@@ -1515,7 +1521,7 @@ function interp(track, x, xi, yi){ // interpolation linéaire dans une piste [[t
   return null;
 }
 function ghostInfo(){
-  const g = L.sess.gpx; if (!g || g.tot && g.tot !== g.km) return null; const r = routeOf(g); if (!r || !r.best) return null;
+  const g = L.sess.gpx; if (!g || L.saut || g.tot && g.tot !== g.km) return null; const r = routeOf(g); if (!r || !r.best) return null;
   const t = L.elapsed - (L.gT0 ?? L.elapsed), km = gpxKm();
   const gk = Math.min(g.km, interp(r.best.track, t, 0, 1) ?? g.km), tg = interp(r.best.track, km, 1, 0);
   return {km: gk, gapM: Math.round((km - gk)*1000), gapS: tg != null ? Math.round(tg - t) : null};
@@ -1529,7 +1535,7 @@ function ghostTick(){
     if (s != null) say(`${kmi} kilomètre${kmi>1?'s':''}. ${s >= 0 ? s + ' secondes d\'avance' : -s + ' secondes de retard'} sur votre fantôme.`); }
 }
 function ghostSave(){
-  const g = L.sess.gpx; if (!g || !L.gtrack || L.gT0 == null || g.tot && g.tot !== g.km) return null; // une étape n'est pas un record du trajet
+  const g = L.sess.gpx; if (!g || L.saut || !L.gtrack || L.gT0 == null || g.tot && g.tot !== g.km) return null; // une étape n'est pas un record du trajet
   const r = routeOf(g); if (!r) return null;
   const done = gpxKm() >= g.km - .05, t = L.elapsed - L.gT0;
   if (!done) return null;
