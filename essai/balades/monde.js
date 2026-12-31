@@ -2,6 +2,7 @@
 // Repère : x = est, y = altitude, z = sud, en mètres ; origine en UTM 18N (585500, 4512000).
 import * as T from 'three';
 import {GPU,matGPU,libreGPU} from 'moteur-gpu';
+import {PRE,morceaux} from './precalc.js';
 export {GPU};
 export const DENS={veg:1};   // part du feuillage, réglable
 export const mobile=matchMedia('(pointer: coarse)').matches;
@@ -59,7 +60,7 @@ export const AMB={...JOUR,sais:'automne'};
 
 export const SOLV=new T.Vector3(),SOL=new T.Vector3(),BR=new T.Color();
 let HM=null;
-export const uVille={uOmb:{value:null},uReg:{value:new T.Vector4()},uLamp:{value:null},uEnv:{value:null},uEnvOn:{value:0},uNuit:{value:AMB.nui},uNeige:{value:AMB.nei},uMouille:{value:AMB.mou},uCielT:{value:new T.Vector3(...AMB.ciel)},uSol:{value:SOL},uTex:{value:null},uFeu:{value:1}};
+export const uVille={uOmb:{value:null},uReg:{value:new T.Vector4()},uLamp:{value:null},uEnv:{value:null},uEnvOn:{value:0},uNuit:{value:AMB.nui},uNeige:{value:AMB.nei},uMouille:{value:AMB.mou},uCielT:{value:new T.Vector3(...AMB.ciel)},uSol:{value:SOL},uTex:{value:null},uFinC:{value:null},uFinN:{value:null},uFeu:{value:1}};
 // change l'heure, la météo et la saison ; le trajet doit être rechargé ensuite
 // lumière à toute heure : on passe d'un état à l'autre selon la hauteur vraie du soleil
 const HAUT=[[-14,AMBS.nuit],[-8,{solC:'#8fa6ff',solI:.12,hemI:1.15,hemC:'#7f95d2',hemS:'#4c4650',brume:'#2b3654',bri:.0014,expo:1.85,sat:1,nui:1,mou:.15,ciel:[.16,.22,.34],cl:.5}],
@@ -125,7 +126,10 @@ if(uMouille>0.&&nm_.y>.9)diffuseColor.rgb*=mix(1.,.5,uMouille);
 if(uNuit>0.){vec4 l_=texture2D(uLamp,(vMonde.xz-uReg.xy)*uReg.zw);float h_=vMonde.y-l_.a;emi+=diffuseColor.rgb*l_.rgb*uNuit*(nm_.y>.7?1.:.75)*exp(-max(0.,h_-2.5)*.28);}}
 `;
 // vraies photos de matières (CC0), empilées dans une seule texture
-export async function matieres(){const i=await(await fetch('data/matieres.jpg')).blob(),b=await createImageBitmap(i),S=1024,n=b.height/S,c=new OffscreenCanvas(S,S*n),x=c.getContext('2d',{willReadFrequently:true});x.drawImage(b,0,0);const t=new T.DataArrayTexture(new Uint8Array(x.getImageData(0,0,S,S*n).data.buffer),S,S,n);t.wrapS=t.wrapT=T.RepeatWrapping;t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=16;t.needsUpdate=true;uVille.uTex.value=t}
+// matières fines : volumes modelés avec Blender (0 sentier, 1 pente caillouteuse, 2 strates, 3 bloc, 4 enrobé, 5 dalle, 6 brique, 7 écorce)
+export const FIN=GPU&&!/[#&]fin=0/.test(location.hash)&&(()=>{try{return JSON.parse(localStorage.getItem('ny-reglages')||'{}').moteur!=='simple'}catch{return true}})();
+const pile=async(f,gam)=>{const b=await createImageBitmap(await(await fetch(f)).blob(),{colorSpaceConversion:'none',premultiplyAlpha:'none'}),S=b.width,n=b.height/S,c=new OffscreenCanvas(S,S),x=c.getContext('2d',{willReadFrequently:true}),d=new Uint8Array(S*S*4*n);for(let k=0;k<n;k++){x.drawImage(b,0,-k*S);d.set(x.getImageData(0,0,S,S).data,k*S*S*4)}b.close();const t=new T.DataArrayTexture(d,S,S,n);t.wrapS=t.wrapT=T.RepeatWrapping;t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=8;t.needsUpdate=true;return t};
+export async function matieres(){if(FIN)[uVille.uFinC.value,uVille.uFinN.value]=await Promise.all(['data/fin-c.jpg','data/fin-n.jpg'].map(f=>pile(f)));const i=await(await fetch('data/matieres.jpg')).blob(),b=await createImageBitmap(i),S=1024,n=b.height/S,c=new OffscreenCanvas(S,S*n),x=c.getContext('2d',{willReadFrequently:true});x.drawImage(b,0,0);const t=new T.DataArrayTexture(new Uint8Array(x.getImageData(0,0,S,S*n).data.buffer),S,S,n);t.wrapS=t.wrapT=T.RepeatWrapping;t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=16;t.needsUpdate=true;uVille.uTex.value=t}
 // lumière des lampadaires et des vitrines, sur la même grille que les ombres
 export function eclairer(P){if(!HM)return;const{W,H,p,X,Z,sol,h}=HM,o=new Float32Array(W*H*3),R=7;for(const[x,z,f,c=[1,.66,.34],e=26]of P){const R=Math.min(16,Math.max(7,Math.ceil(Math.sqrt(e*9)/p)));const u=(x-X)/p-.5,v=(z-Z)/p-.5,a=Math.round(u),b=Math.round(v);for(let j=-R;j<=R;j++)for(let i=-R;i<=R;i++){const c_=a+i,d=b+j;if(c_<0||d<0||c_>=W||d>=H)continue;const r2=((c_-u)**2+(d-v)**2)*p*p,k=f/Math.pow(1+r2/e,1.8);const q=(d*W+c_)*3;o[q]+=k*c[0];o[q+1]+=k*c[1];o[q+2]+=k*c[2]}}
   const F=T.DataUtils.toHalfFloat,t=new Uint16Array(W*H*4);for(let j=1;j<H-1;j++)for(let i=1;i<W-1;i++){const k=j*W+i;let m=0;if(h[k]<sol[k]+2)for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1]])if(h[k+a+b*W]>sol[k]+5)m+=.6;t[k*4]=F(o[k*3]+m*1.1);t[k*4+1]=F(o[k*3+1]+m*.85);t[k*4+2]=F(o[k*3+2]+m*.55);t[k*4+3]=F(sol[k])}
@@ -134,11 +138,13 @@ export function eclairer(P){if(!HM)return;const{W,H,p,X,Z,sol,h}=HM,o=new Float3
 const PHOTOS=`vec3 ph(float k,vec2 u){return pow(texture(uTex,vec3(u,k)).rgb,vec3(2.2))*4.;}vec3 ph2(float k,vec2 u){float n=smoothstep(.35,.65,gr(u*.37+k));return mix(ph(k,u),ph(k,mat2(.8,.6,-.6,.8)*u*.83+.37),n);}vec3 reflet(vec3 r,float l){return uEnvOn>.5?textureLod(uEnv,vec3(-r.x,r.yz),l).rgb:cielV(r)*.95;}`;
 const OMBRE=sol=>`{vec3 nw=normalize(vNm);vec4 o_=texture2D(uOmb,(vMonde.xz+nw.xz*${sol?'.2':'2.4'}-uReg.xy)*uReg.zw);
 vec2 h_=abs((vMonde.xz-uReg.xy)*uReg.zw-.5);if(max(h_.x,h_.y)>.499)o_=vec4(-999.,1.,.9,60.);omV=${sol?'smoothstep(.3,.7,o_.g)':'smoothstep(-1.4,1.4,vMonde.y-o_.r)'};rv=o_.a;ciV=.16+.84*${sol?'o_.b':'mix(o_.b,1.,smoothstep(5.,110.,vMonde.y))'};}`;
-const TETE='#define CIELT uCielT\n'+BRUIT+PHOTOS;
+const FINES=FIN?`vec3 fc(float k,vec2 u){return pow(texture(uFinC,vec3(u,k)).rgb,vec3(2.2))*4.;}vec3 fr3(float k,vec2 u){return texture(uFinN,vec3(u,k)).rgb;}
+vec2 creuse(float k,vec2 u,vec2 d,float l){float h=1.,b=textureLod(uFinN,vec3(u,k),l).b,h0=1.,b0=b;vec2 q=u;for(int i=0;i<9;i++){if(b<h){h0=h;b0=b;h-=.111;q=u+d*(1.-h);b=textureLod(uFinN,vec3(q,k),l).b;}}float a=b-h,e=h0-b0;return mix(q,u+d*(1.-h0),clamp(a/max(a+e,1e-4),0.,1.));}
+`:'';const TETE='#define CIELT uCielT\n'+BRUIT+PHOTOS+FINES;
 // programme complet, écrit en GLSL : ciel, particules, vapeur
 export const libre=({ciel,...p})=>GPU?libreGPU({ciel,...p}):new T.ShaderMaterial(p);
 // matériau Lambert dont la couleur est calculée ici ; « emi » ajoute une lumière propre ; l'ombre des immeubles vient de la carte
-export function mat({attr='',vary='',vs='',fs='',uni={},pos='',norm='',sol=true,fixe=false,opt={},double=false,cle='',fonc='',tete='',ombre=''}){if(GPU)return matGPU({attr,vary,vs,fs:fs||'diffuseColor=vec4(1.);',uni,pos,norm,fixe,opt,double,ombre},{tete:TETE+fonc+tete,avant:OMBRE(sol),apres:LUM,ville:uVille});const m=new T.MeshLambertMaterial({side:double?T.DoubleSide:T.FrontSide,...opt});
+export function mat({attr='',vary='',vs='',fs='',uni={},pos='',norm='',sol=true,fixe=false,opt={},double=false,cle='',fonc='',tete='',ombre=''}){if(GPU){const P=morceaux(cle);return matGPU({attr,vary,vs,fs:fs||'diffuseColor=vec4(1.);',uni,pos,norm,fixe,opt,double,ombre},P?{tete:TETE+P.tete+fonc+tete,avant:OMBRE(sol)+P.avant,apres:LUM+P.apres,ville:{...uVille,...PRE.u}}:{tete:TETE+fonc+tete,avant:OMBRE(sol),apres:LUM,ville:uVille})}const m=new T.MeshLambertMaterial({side:double?T.DoubleSide:T.FrontSide,...opt});
   m.onBeforeCompile=s=>{Object.assign(s.uniforms,uVille,uni);const decl=Object.keys(uni).map(k=>{const v=uni[k].value;return`uniform ${v?.isTexture?'sampler2D':v?.isVector3||v?.isColor?'vec3':v?.isVector4?'vec4':'float'} ${k};`}).join('');
     s.vertexShader=attr+vary+decl+'varying vec3 vMonde;varying vec3 vNm;\n'+s.vertexShader.replace('#include <beginnormal_vertex>',norm?`vec3 objectNormal=${norm};`:'#include <beginnormal_vertex>')
       .replace('#include <begin_vertex>','#include <begin_vertex>\n'+pos+vs)

@@ -1,7 +1,8 @@
 // Immeubles : murs extrudés, toits, corniches. Les façades sont dessinées au pixel selon un style.
 // Styles : 0 brique, 1 pierre calcaire, 2 verre, 3 bandes verticales, 4 bandes horizontales, 5 brownstone, 6 fonte, 7 monument, 8 support d'écrans.
 import * as T from 'three';
-import {mat,ba,terrain,deplier,SOL} from './monde.js';
+import {FIN,mat,ba,terrain,deplier,SOL} from './monde.js';
+import {PRE,lmFacades} from './precalc.js';
 
 // ---- intérieur des boutiques : une vraie petite pièce (sol, plafond à spots, murs), rayonnages, portants ou comptoir, et des objets en vitrine
 const VITRINE=`
@@ -114,14 +115,14 @@ vec2 ce=vec2(floor(u/bw),floor((v-gf)/fh)),f=vec2(u-(ce.x+.5)*bw,v-gf-(ce.y+.5)*
 vec2 h=ty<.5?vec2(min(.62,bw*.3),fh*.29):ty<1.5?vec2(min(.95,bw*.33),fh*.33):ty<2.5?vec2(bw*.47,fh*.475):ty<3.5?vec2(bw*.31,fh*.5):ty<4.5?vec2(bw*.5,fh*.27):ty<5.5?vec2(.52,fh*.32):ty<6.5?vec2(bw*.41,fh*.4):vec2(bw*.24,fh*.4);
 // matière du mur
 float g1=fb(vec2(u,v)*.16+sd*40.),g2=gr(vec2(u,v)*2.7),pres=1.-smoothstep(.006,.022,px);vec3 c=mur*(.82+.26*g1+.08*g2);
-if(ty<.5||aveu&&ty<1.5){vec3 t_=ph(2.,vec2(u,v)/1.05);float pb=1.-smoothstep(.02,.09,px);c*=mix(vec3(1.),t_,pb);c*=.8+.4*fb(vec2(u,v)*vec2(.5,.18)+sd*9.);hb=dot(t_,vec3(.33))*.008*pres;hbk=1.;}
+if(ty<.5||aveu&&ty<1.5){vec3 t_=ph(2.,vec2(u,v)/1.05);float pb=1.-smoothstep(.02,.09,px);c*=mix(vec3(1.),t_,pb);c*=.8+.4*fb(vec2(u,v)*vec2(.5,.18)+sd*9.);hb=dot(t_,vec3(.33))*.008*pres;hbk=1.;${FIN?'if(pb>0.){vec2 ub=vec2(u,v)/1.05;vec3 tb=fc(6.,ub),xb=(fr3(6.,ub)*2.-1.)*1.3;float lb=dot(tb,vec3(.33));c=mix(c,mur*(.82+.26*g1)*mix(vec3(lb),tb,.45)*1.05,pb*.9);nf_=normalize(N_+R_*xb.x+vec3(0.,xb.y,0.));nfk_=pb;hbk=0.;}':''}}
 else if(ty<1.5||ty>5.5){vec2 b=vec2(u/1.25,v/.62);b.x+=.5*mod(floor(b.y),2.);vec2 a=abs(fract(b)-.5);float j=max(smoothstep(.485,.495,a.x),smoothstep(.47,.49,a.y));c*=1.-.28*j*(1.-smoothstep(.02,.09,px));vec3 t_=ph2(1.,vec2(u,v)*.4)*mix(vec3(1.),ph2(0.,vec2(u,v)*.5),.35);if(ty>4.5&&ty<5.5||v<gf&&ty<1.5&&!bout)t_=ph(4.,vec2(u,v)/3.6);c*=t_*(.9+.2*hz(floor(b)));hb=-j*.02*(1.-smoothstep(.01,.05,px))+t_.g*.008*pres;hbk=1.;}
 c*=1.-.25*smoothstep(.5,.85,gr(vec2(u*1.3,v*.09)))*smoothstep(H-14.,H,v);
 float cs=clamp(-V.z/dist,0.,1.),fr=.07+.75*pow(1.-cs,3.);vec3 r=reflect(vd,N_);
 float vis=smoothstep(.06,.42,r.y+.25*(gr(vMonde.xz*.05+r.xz*3.)-.5)+min(v,160.)*.003);
 vec3 env=uEnvOn>.5?reflet(normalize(r+(vec3(gr(vec2(u,v)*.6),gr(vec2(u,v)*.6+9.),.5)-.5)*.05),ty>1.5&&ty<2.5?1.:2.)*mix(1.,.0,.55*vis)+cielV(r)*.62*vis:mix(vec3(.16,.155,.15)*CIELT*(.6+.8*gr(vec2(r.x*9.+u*.03,r.y*14.+v*.05))),cielV(r)*.95,vis);
 vec3 so=vec3(0.);
-if(v<gf&&bout&&v>=0.){ // boutique : bandeau, vitrine éclairée, poteaux
+if(v<gf&&bout&&v>=0.){${FIN?'nfk_=0.;':''} // boutique : bandeau, vitrine éclairée, poteaux
   float n2=max(1.,floor(L/6.2+.5)),b2=L/n2;float k=floor(u/b2);vec2 q=vec2(u-(k+.5)*b2,v);float s2=hz(vec2(k,sd*77.));vec3 cad=s2<.4?vec3(.025):s2<.6?vec3(.10,.09,.08):s2<.8?mur*.5:vec3(.05,.07,.06);
   float h2=min(gf-1.15,3.4),w2=b2*.5-.32;c=mur*(.75+.3*g2);
   if(abs(q.x)<w2&&v<gf-.25){c=cad*1.3;if(v<h2&&v>.35){float pan=abs(fract(q.x/(w2*2./3.)+.5)-.5)*(w2*2./3.);bool cadre=pan>w2/3.-.04||v>h2-.06||abs(v-2.5)<.035||v<.41;
@@ -139,7 +140,7 @@ if(v<gf&&bout&&v>=0.){ // boutique : bandeau, vitrine éclairée, poteaux
   if(ty>1.5&&ty<2.5){c=mur*.5+.03;}
   float moy=clamp(4.*h.x*h.y/(bw*fh),0.,.92),loin=smoothstep(.22*tb,.62*tb,px);vec3 cm=c,sm=vec3(0.);
   if(!haut){vec3 ve=mix(vec3(.022,.026,.032),mur*.25,ty>1.5&&ty<2.5?.7:.1);cm=mix(c,ve,moy);sm=env*(ty>1.5&&ty<2.5?.30+.5*fr:.09+fr*.6)*moy;sm+=mix(vec3(1.,.72,.38),vec3(.95,.9,.8),step(.7,id2))*uNuit*moy*mix(step(.62,id)*.30*(.2+id2*id2*1.6),.06,smoothstep(1.5,5.,px));}
-  if(e<0.&&loin<1.){vec2 q=f+V.xy/max(-V.z,.04)*pf;float e2=max(abs(q.x)-h.x,abs(q.y)-h.y);
+  if(e<0.)${FIN?'nfk_=0.':''};if(e<0.&&loin<1.){vec2 q=f+V.xy/max(-V.z,.04)*pf;float e2=max(abs(q.x)-h.x,abs(q.y)-h.y);
     if(e2>0.&&pf>.1){c=mur*(q.y>h.y?.42:q.y<-h.y?1.05:.66);}
     else{float store=step(.52,id)*step(h.y*(1.-1.7*id2),f.y);vec3 inte=mix(vec3(.020,.022,.026),mix(vec3(.42,.39,.33),vec3(.30,.31,.31),id2),store*(ty>1.5&&ty<2.5?.12:.75));
       if(id>mix(.90,.62,uNuit)&&id2>.4*(1.-uNuit))so+=mix(vec3(1.,.72,.38),vec3(.95,.9,.8),step(.7,id2))*mix(.16,.34*(.2+id2*id2*1.6),uNuit)*(.55+.45*gr(q*2.+id*40.))*(1.-.55*store);
@@ -217,11 +218,11 @@ export function immeubles(L,scene,lieu={}){
       for(const a of[a0,a1]){const s=a===a0?-1:1,b=pt([W(a,b0,0),W(a,b1,0),W(a,bm,y)],[ux*s,0,uz*s]);t.ti.push(b,b+1,b+2,b,b+2,b+1)}}
   }
   const attr='attribute vec4 q;attribute vec3 k1;attribute vec3 k2;',vary='varying vec4 Q;varying vec3 K1;varying vec3 K2;';
-  const mf=mat({attr,vary,vs:'Q=q;K1=k1/255.;K2=k2;',fonc:VITRINE,fs:FACADE,sol:false,cle:'facade'}),mt=mat({attr:'attribute vec3 k1;attribute vec3 k2;',vary:'varying vec3 K1;varying vec3 K2;',vs:'K1=k1/255.;K2=k2;',fs:TOIT,sol:false,double:true,cle:'toit'});
+  const LM=PRE.actif;const mf=mat({attr:attr+(LM?'attribute vec2 lm;':''),vary:vary+(LM?'varying vec2 Lm;':''),vs:'Q=q;K1=k1/255.;K2=k2;'+(LM?'Lm=lm;':''),fonc:VITRINE,fs:FACADE,sol:false,cle:'facade'}),mt=mat({attr:'attribute vec3 k1;attribute vec3 k2;',vary:'varying vec3 K1;varying vec3 K2;',vs:'K1=k1/255.;K2=k2;',fs:TOIT,sol:false,double:true,cle:'toit'});
   const mg=[...tuiles.values()].some(t=>t.gi.length)?mat({attr:'attribute vec2 u2;',vary:'varying vec2 U2;',vs:'U2=u2;',double:true,cle:'gardecorps',fs:'float px=max(fwidth(U2.x),fwidth(U2.y));float a=fract(U2.x*1.5)/1.5-.333,b=min(abs(fract(U2.x*9.)-.5)/9.,min(abs(U2.y-.95),abs(U2.y-.10)));b=min(b,abs(length(vec2(a,U2.y-.52))-.24));b=min(b,abs(length(vec2(a,U2.y-.52))-.12));if(b>max(.011,px*.42))discard;diffuseColor.rgb=vec3(.016,.017,.018);'}):null;
   let nt=0;for(const t of tuiles.values()){
     if(t.gi.length){const g=new T.BufferGeometry();g.setAttribute('position',ba(new Float32Array(t.gp),3));g.setAttribute('normal',ba(new Float32Array(t.gn),3));g.setAttribute('u2',ba(new Float32Array(t.gq),2));g.setIndex(ba(new Uint32Array(t.gi),1));const e=new T.Mesh(g,mg);e.matrixAutoUpdate=false;scene.add(e)}
-    const g=new T.BufferGeometry();g.setAttribute('position',ba(new Float32Array(t.p),3));g.setAttribute('normal',ba(new Int8Array(t.n.map(v=>Math.round(v*127))),3,true));g.setAttribute('q',ba(new Float32Array(t.q),4));g.setAttribute('k1',ba(new Uint8Array(t.k1),3));g.setAttribute('k2',ba(new Uint8Array(t.k2),3));g.setIndex(ba(new Uint32Array(t.i),1));
+    const g=new T.BufferGeometry();g.setAttribute('position',ba(new Float32Array(t.p),3));g.setAttribute('normal',ba(new Int8Array(t.n.map(v=>Math.round(v*127))),3,true));g.setAttribute('q',ba(new Float32Array(t.q),4));g.setAttribute('k1',ba(new Uint8Array(t.k1),3));g.setAttribute('k2',ba(new Uint8Array(t.k2),3));if(LM)g.setAttribute('lm',ba(lmFacades(g.attributes.position.array),2));g.setIndex(ba(new Uint32Array(t.i),1));
     const o=new T.BufferGeometry();o.setAttribute('position',ba(new Float32Array(t.tp),3));o.setAttribute('normal',ba(new Int8Array(t.tn.map(v=>Math.round(v*127))),3,true));o.setAttribute('k1',ba(new Uint8Array(t.t1),3));o.setAttribute('k2',ba(new Uint8Array(t.t2),3));o.setIndex(ba(new Uint32Array(t.ti),1));
     nt+=t.i.length/3+t.ti.length/3;for(const[a,m]of[[g,mf],[o,mt]]){if(!a.index.count)continue;const e=new T.Mesh(a,m);e.matrixAutoUpdate=false;scene.add(e)}}
   return{vol,nt,murs}}

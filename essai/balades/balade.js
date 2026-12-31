@@ -17,8 +17,9 @@ import {chaineLarge} from './large.js';
 import {GPU,chaineGPU,chaineLargeGPU,suivreTextures} from 'moteur-gpu';
 import {PRESETS,CURSEURS,CLES,BORNES,OMBRES,dessinerCurseurs} from './qualite.js';
 import {facadesRelief} from './relief.js';
+import {PRE as PREC,chargerPrecalc} from './precalc.js';
 import {chargerPietons,marcheur,passants,cycle,MARCHE,ARRET,COURSE} from './pietons.js';
-import {refaireOmbres,matieres,AMB,ambiance,eclairer,uVille} from './monde.js';
+import {FIN,refaireOmbres,matieres,AMB,ambiance,eclairer,uVille} from './monde.js';
 import {journee,moment,affluence} from './heure.js';
 import {gpx,horaire,enregistrer} from './gpx.js';
 import {chargerNature,poserNature,NAT} from './nature.js';
@@ -38,7 +39,7 @@ const av_=p=>{$('barre').firstChild.style.width=p+'%';$('etat').textContent=`Cha
 // ---- réglages gardés d'une visite à l'autre ----
 const OPT={amb:'lieu',meteo:'clair',date:'',sais:'automne',dvoit:100,dpiet:100,auto2:0,vue:'yeux',fov:0,film:false,allure:'tranquille',a_perso:7,adapt:'effort',pas:40,ralenti:true,qual:'auto',...PRESETS.eq,ips:false,moteur:'auto',bat:false,survol:true,voix:true,fant:true,sons:true,vol:.6,mus:true,air:'lieu',vmus:25,faune:true,photo:true,photot:7,photod:150,seance:'aucune',jourv:'non',palier:-1,temps:0,but:0,plan:'tourne',zoom:600,op:75,g_mode:'pente',g_v:5.5,g_duree:120,g_pause:0,g_pas:'5'};try{Object.assign(OPT,JSON.parse(garde_('ny-reglages')||'{}'))}catch{}
 if(OPT.vue==='sol'||!VUES.some(v=>v[0]===OPT.vue))OPT.vue='yeux';if(!OPT.auto2){OPT.amb='lieu';OPT.auto2=1}
-const garderOpt=()=>garde_('ny-reglages',JSON.stringify(OPT));const har=n=>(location.hash.match(new RegExp('[&#]'+n+'=(\\w+)'))||[])[1];if(TAPIS)Object.assign(OPT,{amb:har('amb')||'jour',sais:'ete',meteo:har('met')||'clair',jourv:har('jour')||'non',vue:har('vue')||'yeux',photo:har('photo')!=='0',photot:7,photod:150,mus:false,survol:false,voix:false,fant:false,but:0});
+const DEN_=FIN?.5:1;const garderOpt=()=>garde_('ny-reglages',JSON.stringify(OPT));const har=n=>(location.hash.match(new RegExp('[&#]'+n+'=(\\w+)'))||[])[1];if(TAPIS)Object.assign(OPT,{amb:har('amb')||'jour',sais:'ete',meteo:har('met')||'clair',jourv:har('jour')||'non',vue:har('vue')||'yeux',photo:har('photo')!=='0',photot:7,photod:150,mus:false,survol:false,voix:false,fant:false,but:0});
 // réglages reçus de Coach T31 (adresse, puis messages) : seulement ceux-ci, du même type que l'actuel et dans leurs bornes
 const PERMIS={amb:0,meteo:0,date:0,sais:0,jourv:0,dvoit:[0,200],dpiet:[0,200],faune:0,vue:0,fov:[0,200],qual:0,...BORNES,ips:0,palier:[-1,9],bat:0,pas:[0,100],ralenti:0,survol:0,photo:0,photot:[2,30],photod:[20,600],vol:[0,1],air:0,vmus:[0,100],plan:0,zoom:[100,4000]},
  prendre=q=>Object.keys(q||{}).filter(k=>{const v=q[k],b=PERMIS[k];if(b===undefined||typeof v!==typeof OPT[k]||v===OPT[k]||b&&!(v>=b[0]&&v<=b[1]))return false;OPT[k]=v;return true});
@@ -73,7 +74,7 @@ function qualite(n){niv=n;Q=perso()?Object.fromEntries(CLES.map(k=>[k,+OPT[k]]))
 // au-delà de 100°, une perspective étire les bords : une autre chaîne d'image réunit cinq vues
 let LARGE=false;const champLarge=()=>OPT.fov>100;
 function monterImage(){image?.fin();LARGE=champLarge();image=LARGE?GPU?chaineLargeGPU(rendu):chaineLarge(rendu,Q.q_lis?4:0):GPU?chaineGPU(rendu,Q):chaine(rendu,!Q.q_lum,Q.q_lis?4:0);if(LARGE)image.champ(OPT.fov);if(Q.q_ref<2){uVille.uEnvOn.value=0;uVille.uEnv.value=VIDE}rx=1e9}
-function ombres(){const[t,r]=OMBRES[Q.q_omb],s=soleil.shadow;if(s.mapSize.x===t&&s.camera.right===r)return;Object.assign(s.camera,{left:-r,right:r,top:r,bottom:-r});s.camera.updateProjectionMatrix();if(s.mapSize.x!==t){s.mapSize.setScalar(t);if(GPU)s.map?.setSize(t,t);else{s.map?.dispose();s.map=null}}RO=r;rendu.shadowMap.needsUpdate=true;if(GPU)s.needsUpdate=true}
+function ombres(){const[t,r]=OMBRES[Q.q_omb],s=soleil.shadow;PREC.u.uPreP.value=r;if(s.mapSize.x===t&&s.camera.right===r)return;Object.assign(s.camera,{left:-r,right:r,top:r,bottom:-r});s.camera.updateProjectionMatrix();if(s.mapSize.x!==t){s.mapSize.setScalar(t);if(GPU)s.map?.setSize(t,t);else{s.map?.dispose();s.map=null}}RO=r;rendu.shadowMap.needsUpdate=true;if(GPU)s.needsUpdate=true}
 let ARBRES=null;
 
 // essai de l'appareil : de la qualité la plus fine à la plus légère, on garde la première qui reste fluide (10 s au plus)
@@ -88,7 +89,7 @@ const air=(on=true)=>musique(on&&OPT.mus?OPT.air==='lieu'?airDuLieu(C.id):OPT.ai
 // heure, météo, saison : fixes, ou déduites de l'heure et de la date
 let AFF={voit:1,piet:1},MO=null,lampes=null;const AUTO=['lieu','moi','date'],estAuto=()=>AUTO.includes(OPT.amb);
 const vert=s=>['canyon','cap','machu','santorin','sanary','sydney','vegas','miami','sf','sedona'].includes(C.id)?'ete':s;   // végétation persistante
-function eclairage(){if(C.reve){MO=null;ambiance('jour','ete',C);AFF={voit:1,piet:1};return}if(estAuto()){MO=moment(OPT.amb,OPT.date,C.id,C.geo);ambiance(OPT.meteo,vert(MO.sais),C,MO);AFF=affluence(MO,!!C.nat,OPT.meteo!=='clair')}else{MO=null;ambiance(OPT.amb,vert(OPT.sais),C);AFF={voit:OPT.amb==='nuit'?.6:1,piet:OPT.amb==='nuit'?.55:OPT.amb==='pluie'?.6:1}}}
+function eclairage(){PREC.u.uPre.value=PREC.actif&&OPT.amb==='jour'&&OPT.meteo==='clair'?1:0;if(C.reve){MO=null;ambiance('jour','ete',C);AFF={voit:1,piet:1};return}if(estAuto()){MO=moment(OPT.amb,OPT.date,C.id,C.geo);ambiance(OPT.meteo,vert(MO.sais),C,MO);AFF=affluence(MO,!!C.nat,OPT.meteo!=='clair')}else{MO=null;ambiance(OPT.amb,vert(OPT.sais),C);AFF={voit:OPT.amb==='nuit'?.6:1,piet:OPT.amb==='nuit'?.55:OPT.amb==='pluie'?.6:1}}}
 // le jour avance pendant la balade : une heure de marche vaut quatre heures, ou tout le parcours va de l'aube au soir
 let tJ=null,ref_=null,taille=null,tV=0;
 function heureVoulue(dt){if(OPT.jourv==='non'||!estAuto()||!MO)return null;if(OPT.jourv==='trajet'){ref_??=journee(MO.t,C.geo[2][0],C.geo[3][0]);if(!ref_)return null;return ref_[0]-15*6e4+(ref_[1]-ref_[0]+35*6e4)*sG/LG}tJ=(tJ??MO.t)+dt*(TAPIS?ORD.on?1:0:vit)*4000;return tJ}
@@ -98,7 +99,7 @@ const NSAIS={hiver:'hiver',printemps:'printemps',ete:'été',automne:'automne'},
 const surPlace=()=>MO?`Sur place : ${MO.texte}, ${NSAIS[MO.sais]}, ${ciel_(MO.ha)}.`:'';
 function vider(){scene.traverse(e=>{if(e===soleil||e===soleil.target)return;e.geometry?.dispose();e.customDepthMaterial?.dispose();for(const m of[e.material].flat())if(m){m.map?.dispose();m.dispose()}if(e.isInstancedMesh)e.dispose()});scene.clear();oublier()}
 async function charger(id,suite=null){pret=false;arreterVol();const J=TRAJETS.find(t=>t.id===id)||TRAJETS[0];id=J.id;$('attente').hidden=false;$('attente').style.opacity=1;$('quel').textContent=(J.fam==='ny'?'New York : ':'')+J.t;if(!PRE.has(id+'/conf.json')){PRE.clear();av_(0);attendre(J.o[0])}
- const lieuJ=J.nat;const L=await Promise.all(['conf','bati','sol',lieuJ?'':'relief','rue','objets','plan','ponts'].map(n=>n?pris(id+'/'+n+'.json'):null));const NI=lieuJ?await chargerNature(id,()=>{}):null,HZ=L[0].hor?await chargerHorizon(id):null;const[conf,bat,solD,rel,rue,obj,planD,ponts]=L;
+ const lieuJ=J.nat;const L=await Promise.all(['conf','bati','sol',lieuJ?'':'relief','rue','objets','plan','ponts'].map(n=>n?pris(id+'/'+n+'.json'):null));const NI=lieuJ?await chargerNature(id,()=>{}):null,HZ=L[0].hor?await chargerHorizon(id):null;await chargerPrecalc(id,GPU&&(har('pre')==='1'||FIN&&har('pre')!=='0')&&OPT.amb==='jour'&&OPT.meteo==='clair');const[conf,bat,solD,rel,rue,obj,planD,ponts]=L;
  $('etat').textContent='Construction des rues…';await polices;await souffle();vider();tJ=ref_=taille=lampes=null;C=conf;PA=conf.nat?0:(conf.pa??29)*D;eclairage();cam.near=conf.nat||HZ?.25:.15;cam.far=conf.nat?90000:HZ?70000:9000;plage.value=HZ&&conf.hor.mer?1:0;soleil.color.set(AMB.solC);soleil.intensity=AMB.solI;qualite(OPT.qual==='auto'||perso()?niv:NIV.indexOf(OPT.qual));rx=1e9;
  scene=new T.Scene();scene.add(soleil,soleil.target,hemi=new T.HemisphereLight(AMB.hemC,AMB.hemS,AMB.hemI),ciel());
  PONT.actif=false;if(!NI)poserRelief(rel);nature_?.liberer();nature_=NI?poserNature(NI,conf,obj[4],ponts[3][0][2],scene,temps):null;[RUES,PARCS,EAUX]=[planD[0].map(([n,q])=>[n,paires(q)]),planD[1],planD[2]];
@@ -111,7 +112,7 @@ async function charger(id,suite=null){pret=false;arreterVol();const J=TRAJETS.fi
  surP=s=>{s=Math.max(0,Math.min(LG,s));let a=0,b=NP-1;while(b-a>1){const m=a+b>>1;cu[m]<=s?a=m:b=m}const k=(s-cu[a])/(cu[b]-cu[a]||1);return[X0[a]*(1-k)+X0[b]*k,Z0[a]*(1-k)+Z0[b]*k]};
  const HP=ponts[3];altR=NI?s=>nature_.hautChemin(...surP(s)):s=>{for(const[a,b,y]of HP)if(s>=a&&s<=b){const u=Math.min(y.length-1.001,(s-a)/2),i=Math.floor(u);return(y[i]+(y[i+1]-y[i])*(u-i))/20}return altSol(...surP(s))};
  DITS=conf.DITS.map(([s,t])=>({s,t}));LIEUX=conf.LIEUX;
- const maj=[arbres(NI?[...ARB,...nature_.ARB]:ARB.filter(a=>a[4]!==5),scene,conf),palmiers(ARB,scene,conf)],mM=mobilier(MOB,scene,conf),mE=enseignes(ENS,PLQ,scene),mV=voitures(rue[4],rue[3],autos,scene,()=>[Math.min(1,OPT.dvoit/100),OPT.dvoit/100*AFF.voit],conf),mG2=passants(rue[5],rue[6]||[],scene,{rare:conf.rare||.6,sac:conf.nat?.8:.14,chaud:AMB.sais==='ete'&&!AMB.plu&&!AMB.nei,densite:()=>OPT.dpiet/100*AFF.piet,moi:()=>VU.loin&&!vol?{x:o.x,y:o.y,z:o.z,cap:o.cap,...pose_(sG,vG)}:null});ARBRES=()=>maj[0](cam.position.x,cam.position.z,true);suivre=[REL,...(nature_?[nature_.suivre]:[]),(x,z)=>maj[0](x,z),(x,z)=>maj[1](x,z),...(NI?[]:[pelouses(scene,mobile)]),mM,mE,mV,mG2,faune(scene,conf,{surP,capP,LG,mer:!!(HZ&&conf.hor.mer),parcs:PARCS.length,nuit:()=>AMB.nui>.8,pluie:()=>AMB.plu+AMB.nei>0,actif:()=>OPT.faune})];
+ const maj=[arbres(NI?[...ARB,...nature_.ARB]:ARB.filter(a=>a[4]!==5),scene,conf),palmiers(ARB,scene,conf)],mM=mobilier(MOB,scene,conf),mE=enseignes(ENS,PLQ,scene),mV=voitures(rue[4],rue[3],autos,scene,()=>[Math.min(1,OPT.dvoit/100*DEN_),OPT.dvoit/100*AFF.voit*DEN_],conf),mG2=passants(rue[5],rue[6]||[],scene,{rare:conf.rare||.6,sac:conf.nat?.8:.14,chaud:AMB.sais==='ete'&&!AMB.plu&&!AMB.nei,densite:()=>OPT.dpiet/100*AFF.piet*DEN_,moi:()=>VU.loin&&!vol?{x:o.x,y:o.y,z:o.z,cap:o.cap,...pose_(sG,vG)}:null});ARBRES=()=>maj[0](cam.position.x,cam.position.z,true);suivre=[REL,...(nature_?[nature_.suivre]:[]),(x,z)=>maj[0](x,z),(x,z)=>maj[1](x,z),...(NI?[]:[pelouses(scene,mobile)]),mM,mE,mV,mG2,faune(scene,conf,{surP,capP,LG,mer:!!(HZ&&conf.hor.mer),parcs:PARCS.length,nuit:()=>AMB.nui>.8,pluie:()=>AMB.plu+AMB.nei>0,actif:()=>OPT.faune})];
  nEcr=0;if(id==='village'){nEcr=ecrans(bat,scene,temps);monuments(scene,(ponts[2].filter(w=>w[1]===0).sort((a,b)=>b[2].length-a[2].length)[0]||[1300])[0]/100)}ouvrages(conf.mon||[],scene);if(id==='village'||id==='midtown'||id==='downtown')vapeur(surP,scene,temps);
  VU.raz();spectre=marcheur(scene,'#dff1ff',.5);
  POIS=conf.POI.map(p=>({n:p[0],s:p[3]}));gL=0;LP=POIS.map((p,i)=>{const q=conf.POI[i],L=LIEUX.find(l=>l[0]===p.n)||LIEUX.reduce((a,l)=>Math.hypot(l[1]-q[1],l[2]-q[2])<Math.hypot(a[1]-q[1],a[2]-q[2])?l:a,LIEUX[0]||[0,q[1],q[2],40]),ok_=Math.hypot(L[1]-q[1],L[2]-q[2])<120,[sx,sz]=surP(p.s),x=ok_?L[1]:q[1],z=ok_?L[2]:q[2];return{n:p.n,s:p.s,x,z,r:ok_?Math.min(130,L[3]):40,ext:Math.hypot(x-sx,z-sz)>14}});profilPret();passages();fondPlans();document.querySelectorAll('[data-km]').forEach(e=>e.textContent=fr(conf.km));document.querySelectorAll('[data-titre]').forEach(e=>e.textContent=conf.titre);
@@ -329,6 +330,11 @@ function fiche(p){$('ftitre').textContent=p.n;const L=DITS.map(d=>[Math.abs(d.s-
 
 // ---- image ----
 let ratio=RAT,ox=1e9,oz=0,horl=0;
+let plaf=1.25,tC=0,nC=0,sC=0,cran=0,lents=0;const BAS=.76;
+// vise la définition la plus haute qui tient 33 images/s ; peu de changements, et sous les trois quarts seulement si 32 images/s ne tiennent pas
+function tenir(e,t){if(!pret||e>400){nC=sC=0;return}if(!tC)tC=t+2500;if(t<tC)return;nC++;sC+=e;if(sC<2200||nC<12)return;const m=sC/nC*(OPT.bat?.72:1);nC=sC=0;   // écran limité à 30 images/s : seuils décalés d'autant
+ if(m>31){const b=reduit<=BAS+.001&&cran?.5:BAS;if(reduit>b+.001){plaf=Math.max(b,reduit*.96);reduit=Math.max(b,reduit*Math.max(.75,Math.min(.95,Math.sqrt(28.5/m))));cadrer()}else cran=1;lents=t;tC=t+900}
+ else if(m<25&&reduit<plaf-.02){reduit=Math.min(plaf,reduit*Math.min(1.12,Math.sqrt(28/m)));cadrer();tC=t+900}else if(m<25&&t-lents>30000)plaf=Math.min(1.25,plaf+.03)}
 function cadrer(){const w=innerWidth,h=innerHeight;ratio=ratioVoulu();rendu.setPixelRatio(ratio);rendu.setSize(w,h,false);cam.aspect=w/h;cam.fov=OPT.fov>=30?Math.min(100,OPT.fov):w<h?74:62;if(LARGE!==champLarge())monterImage();if(LARGE)image.champ(OPT.fov);   // champ vertical en degrés ; 0 : selon la forme de l'écran
  cam.updateProjectionMatrix();profil(true)}
 addEventListener('resize',cadrer);
@@ -342,7 +348,7 @@ function dessiner(dt=0){horl+=dt;temps.value=horl%2000;let cap=o.cap+dC,inc=o.in
  pasPh+=dt*(guide?vG>.15?cadence(Math.min(14,vG*3.6)):0:but?.95:0);if((FA||TAPIS)&&guide&&ecart!==null&&Math.abs(ecart)>3.5&&Math.abs(ecart)<220){const[x,z]=surP(gs);const q=pose_(gs,Math.max(.5,vG));spectre?.(true,x,altR(gs),z,capP(gs),q.ph,q.fa)}else spectre?.(false);
  // l'ombre fine suit le regard, calée sur ses propres pixels
  const a=vol?cap:VU.active==='yeux'?o.cap+dC:VU.active==='face'?o.cap+Math.PI:o.cap,cxs=o.x+Math.sin(a)*RO*.55,czs=o.z-Math.cos(a)*RO*.55,g=RO/8;ox=Math.round(cxs/g)*g;oz=Math.round(czs/g)*g;soleil.target.position.set(ox,Math.max(terrain(ox,oz),o.y-6),oz);soleil.position.copy(SOL).multiplyScalar(85).add(soleil.target.position);soleil.target.updateMatrixWorld();
- imgs++;if(!(imgs%(Q.q_omb<3?2:1))){rendu.shadowMap.needsUpdate=true;if(GPU)soleil.shadow.needsUpdate=true}if(Q.q_ref>1&&!vol)reflets();cam.updateMatrixWorld();habituer(cam,FIXE?0:dt);image(scene,cam,temps.value,FIXE)}
+ imgs++;if(!(imgs%(cran?4:Q.q_omb<3?2:1))){rendu.shadowMap.needsUpdate=true;if(GPU)soleil.shadow.needsUpdate=true}if(Q.q_ref>1&&!vol)reflets();cam.updateMatrixWorld();habituer(cam,FIXE?0:dt);image(scene,cam,temps.value,FIXE)}
 let roul=0,imgs=1,tl=0,av=0,tm=0,tmi=0,moy=20,tq=0,rate2=0,vuV=0;
 let ipsN=0,ipsT=0;
 function pas(t){if(OPT.bat&&t-av<31)return;const reel=t-av;if(OPT.ips&&reel>0&&reel<1000){ipsN++;ipsT+=reel;if(ipsT>700){$('f_ips').textContent=Math.round(ipsN*1000/ipsT)+' images/s, '+(GPU?'WebGPU':'WebGL')+', '+rendu.domElement.width+' x '+rendu.domElement.height;ipsN=ipsT=0}}const dt=Math.max(0,Math.min(.1,reel/1000||.016));av=t;let bouge=false;
@@ -361,7 +367,7 @@ function pas(t){if(OPT.bat&&t-av<31)return;const reel=t-av;if(OPT.ips&&reel>0&&r
  ecouter(cam.position.x,cam.position.y,cam.position.z,-cam.rotation.y,dt);ambianceSonore.pas?.(dt,guide?Math.min(12,vG*3.6):but?4:0)
  if(DORT)return;
  // fluidité : descendre d'un cran si l'appareil peine, remonter s'il a de la marge
- if(essai&&!vol)suivreEssai(reel);else if(reel<400&&!vol&&OPT.qual==='auto'){moy=moy*.96+reel*.04;tq+=reel;if(tq>3500){if(moy>(OPT.bat?46:34)){if(niv>1&&reduit>.8){reduit*=.8;qualite(niv)}else if(niv>1){rate2++;qualite(niv-1)}else if(reduit>.62){reduit*=.8;qualite(niv)}else if(niv>0){reduit=1;qualite(0)}cadrer();tq=0;moy=20}else if(moy<18.5&&tq>9000&&niv<2&&!rate2&&reduit===1){qualite(niv+1);cadrer();tq=0}}}
+ if(essai&&!vol)suivreEssai(reel);else if(FIN&&!vol)tenir(reel,t);else if(reel<400&&!vol&&OPT.qual==='auto'){moy=moy*.96+reel*.04;tq+=reel;if(tq>3500){if(moy>(OPT.bat?46:34)){if(niv>1&&reduit>.8){reduit*=.8;qualite(niv)}else if(niv>1){rate2++;qualite(niv-1)}else if(reduit>.62){reduit*=.8;qualite(niv)}else if(niv>0){reduit=1;qualite(0)}cadrer();tq=0;moy=20}else if(moy<18.5&&tq>9000&&niv<2&&!rate2&&reduit===1){qualite(niv+1);cadrer();tq=0}}}
  avancerJour(dt);dessiner(dt)}
 const VENTS=Array.from({length:8},(_,i)=>[Math.sin(i*.7854),Math.cos(i*.7854)]),presEau=()=>{for(const d of[12,28,55])for(const[a,b]of VENTS)if(nature(o.x+a*d,o.z+b*d)===7)return{x:o.x+a*d,z:o.z+b*d};return null};
 const jetProche=()=>{let m=null,dm=90;for(const q of C.mon||[])if(['fontaine','trevi','fiumi','jets','cascade','bethesda'].includes(q[0])){const d=Math.hypot(q[1]-o.x,q[2]-o.z);if(d<dm){dm=d;m={x:q[1],z:q[2],v:1}}}return m};
@@ -370,7 +376,7 @@ const cris=parc=>{if(C.reve)return{iles:['oiseau'],foret:['grillon']}[C.reve]||[
 document.addEventListener('visibilitychange',()=>{pauseSon(document.hidden);if(document.hidden)parole?.cancel()});
 cv.addEventListener('webglcontextlost',e=>{e.preventDefault();versAppli({echec:true});$('attente').hidden=false;$('attente').style.opacity=1;$('etat').textContent="L'affichage 3D s'est interrompu. Rechargez la page."});
 const rate=e=>{console.error(e);$('attente').hidden=false;$('attente').style.opacity=1;$('etat').textContent="Le trajet n'a pas pu se charger. Vérifiez la connexion, puis rechargez la page."};
-window.balade={T,cam,o,surP:s=>surP(s),capP,altR:s=>altR(s),get LG(){return LG},get DITS(){return DITS},get scene(){return scene},get C(){return C},dessiner,pas,allerA,charger,texteGpx,rendu,ok,libre0,nature,alt,tablier,terrain,voisin,plan,OPT,F,survoler,get vol(){return vol},fiche:i=>fiche(POIS[i]),vue:v=>{OPT.vue=v},VU,CARN,vignette,get SEA(){return SEA},get FINI(){return FINI},get LP(){return LP},etat:()=>({niv,ratio,ecart,vG,TF:TF.at(-1),guide,sG,dit,vit,pret,id:C.id,nt,nEcr})};
+window.balade={PRE:PREC,T,cam,o,surP:s=>surP(s),capP,altR:s=>altR(s),get LG(){return LG},get DITS(){return DITS},get scene(){return scene},get C(){return C},dessiner,pas,allerA,charger,texteGpx,rendu,ok,libre0,nature,alt,tablier,terrain,voisin,plan,OPT,F,survoler,get vol(){return vol},fiche:i=>fiche(POIS[i]),vue:v=>{OPT.vue=v},VU,CARN,vignette,get SEA(){return SEA},get FINI(){return FINI},get LP(){return LP},etat:()=>({niv,ratio,ecart,vG,TF:TF.at(-1),guide,sG,dit,vit,pret,id:C.id,nt,nEcr})};
 regler(garde_('ny-vitesse'));const veut=TAPIS||(FIXE?location.hash.split(/[=&]/)[1]:garde_('ny-trajet'));
 await charger(TRAJETS.some(t=>t.id===veut)?veut:TRAJETS[0].id);
 $('bessai').onclick=()=>{OPT.qual='auto';garderOpt();fermer();essayer()};if(!!OPT.pgpu!==GPU){OPT.pgpu=GPU;OPT.palier=-1}

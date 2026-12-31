@@ -6,7 +6,7 @@ const ESSAI = true, KP = ESSAI ? 'coachT31essai.' : 'coachT31.';
 if (ESSAI) try { if (!localStorage.getItem(KP + 'copie')) { // premier lancement : copie des profils et réglages existants, sans rien modifier
   Object.keys(localStorage).filter(k => /^coachT31\.(users|v1)/.test(k)).forEach(k => localStorage.setItem(KP + k.slice(9), localStorage.getItem(k)));
   localStorage.setItem(KP + 'copie', '1'); } } catch(e) {}
-const VERSION = '1.7';
+const VERSION = '1.8';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS = ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'];
@@ -1407,7 +1407,8 @@ function bindDecor(){ const f = () => document.querySelectorAll('.dsel').forEach
 const wk = () => (L.sess.gpx && L.sess.gpx.walk) || (L.sess.decor && L.sess.decor.walk);
 const walkKm = () => L.sess.gpx ? gpxKm() : (L.sess.decor.from + L.dist + (L.saut || 0)) % L.sess.decor.km;
 /* réglages des balades : lumière, météo, sons, radio */
-const WS = () => S.settings.balade && 'anfreq' in S.settings.balade ? S.settings.balade : (S.settings.balade = Object.assign({amb:'soir', met:'clair', date:'', jourv:'non', sais:'printemps', dvoit:60, dpiet:120, faune:true, qual:'max', fov:0, ips:false, palier:-1, bat:false, v:4.2, adapt:'effort', pas:40, survol:true, voix:true, fant:true, photot:7, photod:150, but:0, vol:.5, air:'lieu', vmus:25, plan:'tourne', pfond:'carte', zoom:2000,
+const WS = () => { const o = WS0(); if (!o.v18) { o.v18 = 1; o.amb = 'jour'; o.met = 'clair'; if (o.qual === 'max') o.qual = 'auto'; } return o; }; // 1.8 : une fois, passage en plein jour, la lumière préparée avec Blender
+const WS0 = () => S.settings.balade && 'anfreq' in S.settings.balade ? S.settings.balade : (S.settings.balade = Object.assign({amb:'soir', met:'clair', date:'', jourv:'non', sais:'printemps', dvoit:60, dpiet:120, faune:true, qual:'max', fov:0, ips:false, palier:-1, bat:false, v:4.2, adapt:'effort', pas:40, survol:true, voix:true, fant:true, photot:7, photod:150, but:0, vol:.5, air:'lieu', vmus:25, plan:'tourne', pfond:'carte', zoom:2000,
   meteo:false, bruit:true, mus:true, radio:'', rvol:60, photo:true, vue:'yeux', an:true, anth:'tout', anfreq:3, anvoix:true}, S.settings.balade || {}, {ralenti:false})); // 1.5 : la vue reste dans l'axe du coureur, sauf si « Regarder les monuments » est coché ensuite
 // ce que la vue 3D reçoit : mêmes noms que ses propres réglages
 const vueOpt = () => { const o = WS(), r = {}; for (const k of ['amb','date','jourv','sais','dvoit','dpiet','faune','vue','fov','qual','ips','palier','bat','pas','ralenti','photo','photot','photod','vol','air','vmus','plan','zoom']) r[k] = o[k]; if (o.qual === 'perso') for (const k in o) if (k.startsWith('q_')) r[k] = o[k]; r.meteo = o.amb === 'lieu' && o.meteo ? LMAP && LMAP.met || 'clair' : o.met; return r; };

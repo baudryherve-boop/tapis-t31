@@ -1,6 +1,6 @@
 // Sol : chaussées, trottoirs, places, parc, bordures et marquages
 import * as T from 'three';
-import {mat,ba,terrain,deplier,peindreSol,nature} from './monde.js';
+import {FIN,mat,ba,terrain,deplier,peindreSol,nature} from './monde.js';
 export const hautSol=(cl,x,z)=>cl===1?terrain(x,z)-.15:cl===5||cl===6?terrain(x,z)+.03:terrain(x,z);
 const FS=`
 float d=length(vViewPosition),p1=1.-smoothstep(4.,22.,d),p2=1.-smoothstep(18.,80.,d);vec2 P=vMonde.xz;vec2 A=vec2(dot(P,vec2(.875,.485)),dot(P,vec2(-.485,.875)));float g=fb(P*.35),fin=gr(P*48.)*.6+gr(P*120.)*.4;vec3 c;float t=floor(G+.5);
@@ -17,11 +17,17 @@ else{float fl=step(7.5,t)*step(t,8.5);vec3 v=normalize(vMonde-cameraPosition);fl
  if(uPlage>.5&&fl>.5&&rv<56.){float n_=gr(P*.05),s_=max(rv,0.),k_=fract(s_/12.+temps*.13+n_*1.7),am=smoothstep(52.,20.,s_);c=mix(c,vec3(.075,.21,.20),smoothstep(38.,0.,s_)*.8);float gr_=gr(P*1.4+temps*.3)*.55+gr(P*5.)*.45,cr=smoothstep(.55,.62,k_)*(1.-smoothstep(.62,1.,k_));c*=1.-.45*am*smoothstep(.25,.55,k_)*(1.-smoothstep(.55,.62,k_));emi*=1.-.5*am*smoothstep(.3,.55,k_)*(1.-smoothstep(.55,.62,k_));
   float ec=cr*am*smoothstep(.62-.32*am,.80-.25*am,gr_+cr*.18),bo=(1.-smoothstep(.6,3.2,s_))*smoothstep(.34,.6,gr_);ec=clamp(max(ec,bo),0.,1.);c=mix(c,vec3(.78,.80,.80),ec*.92);emi*=1.-ec*.85;}}
 diffuseColor.rgb=c;`;
+// ville : enrobé et dalles modelés avec Blender
+const FINV=`if(t<2.5){float f1=1.-smoothstep(16.,48.,d);if(f1>0.){vec3 V_=normalize(cameraPosition-vMonde);float pz=1.-smoothstep(4.,9.,d);float l_=log2(max(max(fwidth(P.x),fwidth(P.y))*680.,1.));vec2 q_;vec3 k_,n_;float am=1.;
+if(t<1.5){q_=P/1.5;if(pz>0.)q_=creuse(4.,q_,-V_.xz/max(V_.y,.3)*.007*pz,l_);vec2 q2=q_*.81+.43;float m=smoothstep(.4,.6,gr(P*.23));k_=mix(fc(4.,q_),fc(4.,q2),m);n_=mix(fr3(4.,q_),fr3(4.,q2),m);vec2 x_=n_.xy*2.-1.;nf_=normalize(vec3(x_.x*1.1,1.,x_.y*1.1));c=mix(c,mix(c,vec3(.105,.105,.108)*(.72+.6*g),.45)*mix(vec3(1.),k_,.9),f1);}
+else{q_=A/1.52;k_=fc(5.,q_);n_=fr3(5.,q_);vec2 x_=(n_.xy*2.-1.)*1.5;vec2 w_=vec2(.875,.485)*x_.x+vec2(-.485,.875)*x_.y;nf_=normalize(vec3(w_.x,1.,w_.y));vec3 kd=fc(4.,A/2.1);c*=mix(vec3(1.),pow(k_,vec3(1.35))*mix(vec3(1.),kd,.22),f1);}
+nfk_=f1;hbk*=1.-f1;pre_*=1.+(nf_.y-1.)*.6*f1;}}
+`;
 export const temps={value:0},plage={value:0};
 // feuilles mortes : une petite feuille orientée au hasard par case, fondue en couleur moyenne au loin
 const FEUILLES=`vec4 lf(vec2 P,float s,float de){vec2 k=P/s,i=floor(k);float h=hz(i+s*990.),a=h*43.;vec2 q=fract(k)-.5-(vec2(hz(i+3.7),hz(i+8.1))-.5)*.32;q=mat2(cos(a),sin(a),-sin(a),cos(a))*q;q.y+=q.x*q.x*.9*(h-.5);float f=max(fwidth(k.x),fwidth(k.y)),e=.17*(1.-pow(min(1.,abs(q.x)/.34),1.7))-abs(q.y);float al=mix(smoothstep(-f*.7,f*.7,e),.16,smoothstep(.18,.6,f))*step(hz(i+17.),de);vec3 c=mix(vec3(.30,.10,.025),mix(vec3(.44,.25,.04),vec3(.20,.125,.05),step(.6,hz(i+5.))),hz(i+11.));c*=(.75+.5*h)*(1.-.35*smoothstep(.03,.0,abs(q.y))*(1.-smoothstep(.02,.08,f)));return vec4(c,al);}
 `;
-export const matSol=()=>mat({attr:'attribute float g;',vary:'varying float G;',vs:'G=g;',fonc:FEUILLES,fs:FS,uni:{temps,uPlage:plage},cle:'sol',norm:'vec3(0.,1.,0.)'});
+export const matSol=()=>mat({attr:'attribute float g;',vary:'varying float G;',vs:'G=g;',fonc:FEUILLES,fs:FIN?FS.replace('diffuseColor.rgb=c;',FINV+'diffuseColor.rgb=c;'):FS,uni:{temps,uPlage:plage},cle:'sol',norm:'vec3(0.,1.,0.)'});
 export function poserSol(S,rue,rel,scene,vert=()=>false,hor=false){
   const par=new Map();
   for(const[i,j,c,V,I]of S){const v=deplier(V,20),ix=new Uint32Array(I.length);let a=0;for(let k=0;k<I.length;k++)ix[k]=a+=I[k];const cl=c+1;peindreSol(i,j,cl,v,ix);if(cl===7)continue;const k=i+','+j;let t=par.get(k);if(!t)par.set(k,t={p:[],g:[],i:[]});const b=t.p.length/3;
