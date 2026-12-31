@@ -83,23 +83,40 @@ function poser(){
 }
 function plan(){
   const d = document.querySelector('#pez .k_plan .b'), m = $('#gmap'); if (!d || !m) return; let p = null;
-  if (disp().plan && !X.enCarte()) { const a = d.getBoundingClientRect(), b = m.getBoundingClientRect(); p = [a.left - b.left, a.top - b.top, a.width, a.height].map(Math.round).concat(alpha('plan')); }
+  if (disp().plan && !X.enCarte() && !fondPlan()) { const a = d.getBoundingClientRect(), b = m.getBoundingClientRect(); p = [a.left - b.left, a.top - b.top, a.width, a.height].map(Math.round).concat(alpha('plan')); }
   const j = JSON.stringify(p); if (j !== prevu && X.poste({plan:p})) prevu = j; planCarte();
 }
-/* en mode carte, la fenêtre « Plan » est dessinée ici, avec les mêmes réglages que sur la vue 3D (orientation, largeur) */
-let planCle = '';
+/* fond du plan : celui choisi dans l'onglet « Carte ». Rien dans les mondes imaginaires, sans internet, ou si le plan dessiné est préféré : la vue 3D dessine alors son propre plan */
+let planCle = '', planKo = 0;
+const fondPlan = () => { const t = X.traj(); return t && X.WS().pfond !== 'dessin' && Date.now() - planKo > 60000 ? X.baseIci(t) : null; };
 function planCarte(){
-  const d = document.querySelector('#pez .k_plan .b'); if (!d) return; const t = disp().plan && X.enCarte() && X.traj(), w = d.clientWidth, h = d.clientHeight;
+  const d = document.querySelector('#pez .k_plan .b'); if (!d) return; const fond = fondPlan(), t = disp().plan && (fond || X.enCarte()) && X.traj(), w = d.clientWidth, h = d.clientHeight;
   if (!t || !w) { if (planCle) { planCle = ''; d.innerHTML = ''; } return; }
-  const o = X.WS(), p0 = t.pts[0], kx = 111320*Math.cos(p0[0]*Math.PI/180), M = p => [(p[1] - p0[1])*kx, (p0[0] - p[0])*110540], cle = [t.walk || t.rid, t.off || 0, w, h, o.plan].join(), km = X.walkKm(), ici = M(X.eleAt(t.pts, km));
-  if (cle !== planCle) { planCle = cle; const l = t.pts.map(p => M(p).map(v => v.toFixed(1)).join()).join(' ');
-    d.innerHTML = `<svg class="g" viewBox="0 0 ${w} ${h}" aria-hidden="true"><g fill="none" stroke-linejoin="round" stroke-linecap="round"><polyline points="${l}" stroke="#0b1433" stroke-width="7" vector-effect="non-scaling-stroke"/><polyline points="${l}" stroke="#4fc1c6" stroke-width="4" vector-effect="non-scaling-stroke"/><polyline class="fait" stroke="#f7e463" stroke-width="4" vector-effect="non-scaling-stroke"/></g><path d="M0-10 6.300 6.600 0 3.400-6.300 6.600z" fill="#e8452c" stroke="#fff" stroke-width="2"/></svg>`; }
-  const s = d.firstChild, G = s.children[0], a = M(X.eleAt(t.pts, Math.max(0, km - .02))), b = M(X.eleAt(t.pts, Math.min(t.km, km + .04))), cap = Math.atan2(b[0] - a[0], a[1] - b[1])*180/Math.PI;
+  const o = X.WS(), p0 = t.pts[0], R = Math.PI/180, c0 = Math.cos(p0[0]*R), MM = 40075016.686*c0, my = a => Math.log(Math.tan(Math.PI/4 + a*R/2))/2/Math.PI, y0m = my(p0[0]), M = p => [(p[1] - p0[1])/360*MM, (y0m - my(p[0]))*MM], km = X.walkKm(), ici = M(X.eleAt(t.pts, km));
+  const cle = [t.walk || t.rid, t.off || 0, w, h, o.plan, fond, lieux.length].join(), neuf = cle !== planCle;
+  if (neuf) { planCle = cle; const l = t.pts.map(p => M(p).map(v => v.toFixed(1)).join()).join(' '), po = lieux.map(q => q[1]/1000 - (t.off || 0)).filter(k => k >= 0 && k <= t.km).map(k => M(X.eleAt(t.pts, k)));
+    d.innerHTML = `${fond ? '<div class="fd"></div>' : ''}<svg class="g" viewBox="0 0 ${w} ${h}" aria-hidden="true"><g fill="none" stroke-linejoin="round" stroke-linecap="round"><polyline points="${l}" stroke="#0b1433" stroke-width="7" vector-effect="non-scaling-stroke"/><polyline points="${l}" stroke="#4fc1c6" stroke-width="4" vector-effect="non-scaling-stroke"/><polyline class="fait" stroke="#f7e463" stroke-width="4" vector-effect="non-scaling-stroke"/>${fond && t.walk ? po.map(q => { const v = `M${q[0].toFixed(1)} ${q[1].toFixed(1)}h.01`; return `<path d="${v}" stroke="#fff" stroke-width="10" vector-effect="non-scaling-stroke"/><path d="${v}" stroke="#00623f" stroke-width="7" vector-effect="non-scaling-stroke"/>`; }).join('') : ''}</g><path d="M0-10 6.300 6.600 0 3.400-6.300 6.600z" fill="#e8452c" stroke="#fff" stroke-width="2"/></svg>${fond ? `<em>${X.BASES[fond].a.replace(/ \(.*?\)/, '')}</em>` : ''}`; }
+  const s = d.querySelector('svg'), G = s.children[0], F = d.querySelector('.fd'), a = M(X.eleAt(t.pts, Math.max(0, km - .02))), b = M(X.eleAt(t.pts, Math.min(t.km, km + .04)));
+  let cap = Math.atan2(b[0] - a[0], a[1] - b[1])*180/Math.PI; if (!neuf && d.cap != null) cap = d.cap + ((cap - d.cap) % 360 + 540) % 360 - 180; d.cap = cap; // sans demi-tour brusque au passage du nord
   G.children[2].setAttribute('points', t.pts.filter(p => p[3] <= km).map(M).concat([ici]).map(q => q.map(v => v.toFixed(1)).join()).join(' '));
-  if (o.plan === 'entier') { const m = t.pts.map(M), xs = m.map(q => q[0]), ys = m.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), k = Math.min((w - 24)/(x1 - x0 || 1), (h - 24)/(y1 - y0 || 1)), tx = w/2 - (x0 + x1)/2*k, ty = h/2 - (y0 + y1)/2*k;
-    G.setAttribute('transform', `translate(${tx} ${ty}) scale(${k})`); s.children[1].setAttribute('transform', `translate(${tx + ici[0]*k} ${ty + ici[1]*k}) rotate(${cap})`); return; }
-  const k = w/o.zoom, T = o.plan === 'tourne', cy = T ? h*.66 : h/2;
-  G.setAttribute('transform', `translate(${w/2} ${cy}) rotate(${T ? -cap : 0}) scale(${k}) translate(${-ici[0]} ${-ici[1]})`); s.children[1].setAttribute('transform', `translate(${w/2} ${cy}) rotate(${T ? 0 : cap})`);
+  let k, cx, cy, q, rot = 0, rm = cap;
+  if (o.plan === 'entier') { const m = t.pts.map(M), xs = m.map(q => q[0]), ys = m.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); k = Math.min((w - 24)/(x1 - x0 || 1), (h - 24)/(y1 - y0 || 1)); q = [(x0 + x1)/2, (y0 + y1)/2]; cx = w/2; cy = h/2; }
+  else { const T = o.plan === 'tourne'; k = w/o.zoom; q = ici; cx = w/2; cy = T ? h*.66 : h/2; if (T) { rot = -cap; rm = 0; } }
+  const tr = `translate(${cx}px,${cy}px) rotate(${rot}deg) scale(${k}) translate(${-q[0]}px,${-q[1]}px)`;
+  for (const e of [G, F, s.children[1]]) if (e) e.style.transition = neuf ? 'none' : '';
+  G.style.transform = tr; s.children[1].style.transform = `translate(${cx + (ici[0] - q[0])*k}px,${cy + (ici[1] - q[1])*k}px) rotate(${rm}deg)`;
+  if (F) { F.style.transform = tr; dalles(F, X.BASES[fond], {k, q, r:Math.hypot(w/2, Math.max(cy, h - cy))/k + 40, x0:(p0[1] + 180)/360, y0:.5 - y0m, MM}); }
+}
+/* images du fond autour du point q (mètres), dans un rayon r ; celles qui sortent sont retirées */
+function dalles(F, b, {k, q, r, x0, y0, MM}){
+  let z = Math.round(Math.log2(MM*k*Math.min(2, window.devicePixelRatio || 1)/256) + .2); z = Math.max(2, Math.min(b.mz, z));
+  const n = 2**z, T = MM/n, X0 = x0*n, Y0 = y0*n, veut = new Set(), D = F.D = F.D || new Map();
+  for (let i = Math.floor(X0 + (q[0] - r)/T); i <= X0 + (q[0] + r)/T; i++) for (let j = Math.max(0, Math.floor(Y0 + (q[1] - r)/T)); j <= Math.min(n - 1, Y0 + (q[1] + r)/T); j++) {
+    const c = z + '/' + i + '/' + j; veut.add(c); if (D.has(c)) continue;
+    const e = new Image(); e.alt = ''; e.draggable = false; e.style.cssText = `left:${(i - X0)*T}px;top:${(j - Y0)*T}px;width:${T*1.004}px;height:${T*1.004}px`;
+    e.onload = () => { F.ok = 1; e.classList.add('la'); }; e.onerror = () => { e.remove(); F.ko = (F.ko || 0) + 1; if (!F.ok && F.ko >= 3 && F.isConnected) { planKo = Date.now(); plan(); } };
+    e.src = b.u.replace('{z}', z).replace('{x}', ((i % n) + n) % n).replace('{y}', j); D.set(c, e); F.append(e); }
+  for (const [c, e] of D) if (!veut.has(c) && (c.split('/')[0] === String(z) || [...veut].every(v => D.get(v).complete))) { e.remove(); D.delete(c); }
 }
 const txt = (id, t) => { const e = $('#' + id); if (e && e.textContent !== t) e.textContent = t; };
 /* une fois par seconde, après drawLive */
@@ -114,7 +131,7 @@ function dessine(){
   txt('plieu', pres ? pres[0] : suiv ? suiv[0] : T.name); txt('plieus', pres ? `vous y êtes, km ${k}` : suiv ? `dans ${suiv[1] - m > 950 ? nb(((suiv[1] - m)/1000).toFixed(1)) + ' km' : Math.max(10, Math.round((suiv[1] - m)/10)*10) + ' m'}` : `km ${k}`);
   const R = X.radioNom(); txt('pmust', R ? 'Radio en direct' : 'Musique'); txt('pmus', R || (!o.mus || !X.wk() ? 'Coupée' : o.air === 'lieu' ? 'Air de ce lieu' : (airs.find(a => a[0] === o.air) || airs[0])[1]));
   if (G && $('#pfait')) { const x = km/(G.km || 1)*1000; $('#pfait').setAttribute('width', x); $('#pici').setAttribute('d', `M${x} 0V100`); $('#pgh').setAttribute('d', gi ? `M${gi.km/(G.km || 1)*1000} 0V100` : ''); }
-  planCarte();
+  plan();
 }
 /* anecdote sur le lieu : une carte au bas de l'écran, le temps de la lire */
 let tAn = 0;
@@ -205,9 +222,9 @@ const OPTS = [
  ['an','Anecdotes','Raconter des anecdotes',true,'sur les lieux traversés, sans répétition'], ['anth','Anecdotes','Sujets',[['tout','Tous'],['hist','Histoire et culture'],['amus','Insolite et faits divers']]], ['anfreq','Anecdotes','Une toutes les',PC(1,15,1,' min')], ['anvoix','Anecdotes','Lire à voix haute',true,'si les annonces vocales sont activées dans l\'appli'], ['anecs','Anecdotes','','anecs'],
  ['bruit','Son','Bruits du lieu',true], ['vol','Son','Volume des bruits',PC(10,100,5,' %')], ['mus','Son','Musique',true,'composée par l\'appli'], ['air','Son','Air',() => airs], ['vmus','Son','Volume de la musique',PC(5,100,5,' %')], ['radio','Son','Radio en direct',() => X.radios(),'avec internet ; elle coupe la musique'], ['rvol','Son','Volume de la radio',PC(5,100,5,' %')],
  ['c_vue','Carte','Afficher',[['non','La vue 3D'],['oui','La carte']]], ['c_mode','Carte','Carte',[['3d','En relief'],['2d','À plat']]], ['c_relief','Carte','Relief',X.RELIEFS.map(v => [v, '×' + nb(v)]),'',() => X.GS().mode === '3d'], ['c_suivi','Carte','Suivi',[['dos','Derrière vous'],['nord','Nord en haut'],['libre','Carte libre']],'pincer ou incliner la carte règle aussi le suivi'], ['c_dist','Carte','Distance du suivi',PC(60,3000,20,' m'),'',() => X.GS().suivi !== 'libre'], ['c_angle','Carte','Angle du suivi',PC(0,80,5,'°'),'',() => X.GS().suivi !== 'libre' && X.GS().mode === '3d'],
- ['c_fin','Carte','Finesse des vues aériennes',X.FINESSES,'plus fine : plus d\'images à charger, moins fluide'], ['c_base','Carte','Fond de carte',Object.entries(X.BASES).map(([k, b]) => [k, b.n]),'IGN ne couvre que la France'], ['centre','Carte','Carte déplacée au doigt','bouton','Recentrer'],
- ['plan','Plan','Orientation',[['tourne','Tourne avec vous'],['nord','Nord en haut'],['entier','Trajet entier']]], ['zoom','Plan','Largeur visible',PC(200,2000,100,' m')],
- ['fenetres','Fenêtres','','fenetres'], ['seance','Séance','','seance']], LIBRES = ['fant','radio','rvol','c_mode','c_relief','c_suivi','c_dist','c_angle','c_fin','c_base','centre','plan','zoom','fenetres','seance']; // réglages d'un parcours GPX importé, qui n'a pas de vue 3D
+ ['c_fin','Carte','Finesse des vues aériennes',X.FINESSES,'plus fine : plus d\'images à charger, moins fluide'], ['c_base','Carte','Fond de carte',Object.entries(X.BASES).map(([k, b]) => [k, b.n]),'aussi pour le petit plan ; hors de France, IGN est remplacé par OpenStreetMap ou Satellite Esri'], ['centre','Carte','Carte déplacée au doigt','bouton','Recentrer'],
+ ['plan','Plan','Orientation',[['tourne','Tourne avec vous'],['nord','Nord en haut'],['entier','Trajet entier']]], ['pfond','Plan','Fond du plan',[['carte','Comme la carte'],['dessin','Plan dessiné']],'« Comme la carte » : le fond choisi dans l\'onglet « Carte », avec internet'], ['zoom','Plan','Largeur visible',PC(200,2000,100,' m')],
+ ['fenetres','Fenêtres','','fenetres'], ['seance','Séance','','seance']], LIBRES = ['fant','radio','rvol','c_mode','c_relief','c_suivi','c_dist','c_angle','c_fin','c_base','centre','plan','pfond','zoom','fenetres','seance']; // réglages d'un parcours GPX importé, qui n'a pas de vue 3D
 const opts = () => X.wk() ? OPTS : OPTS.filter(o => LIBRES.includes(o[0])), RUBS = () => [...new Set(opts().map(o => o[1]))];
 const valeur = (o, k) => k === 'c_vue' ? (X.enCarte() ? 'oui' : 'non') : k.startsWith('c_') ? X.GS()[k.slice(2)] : o[k];
 const champ = o => o.fov || ($('#lfit').clientWidth < $('#lfit').clientHeight ? 74 : 62); // sans réglage, la vue 3D choisit selon la forme de l'écran
@@ -292,6 +309,6 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && $('#modal').hidden 
 addEventListener('hashchange', etat); window.t31PeRetour = retour;
 return {html, monte, etat, poser, dessine, photo, neuve(){ barres = false; }, enPlein:() => CORPS.classList.contains('pe'),
   pret(d){ lieux = (d.lieux || []).slice().sort((a, b) => a[1] - b[1]); if (d.airs) airs = d.airs; place = d.place || ''; prevu = ''; X.poste({photos:1}); plan(); if (volet) pan(); dessine(); },
-  anecdote, lieux:() => lieux, refait(){ if (volet && rub === 'Carte') pan(); },
+  anecdote, lieux:() => lieux, plan(){ planKo = 0; plan(); }, refait(){ if (volet && rub === 'Carte') pan(); },
   place(t){ place = t; if (volet) pan(); }, AMBS};
 };

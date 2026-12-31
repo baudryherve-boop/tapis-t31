@@ -65,3 +65,7 @@ body.peb main{max-width:none;padding:0}
 #peanec{position:absolute;z-index:3;left:50%;bottom:calc(var(--enc-b,0px) + 24%);transform:translateX(-50%);width:min(560px,calc(100% - 24px));padding:12px 16px;border-radius:16px;background:rgb(11 20 51/.92);border:1px solid #ffffff2e;color:#fff;line-height:1.4}#peanec[hidden]{display:none}
 #peanec small{display:inline-block;padding:1px 9px;border-radius:9px;background:var(--accent);color:#0b1433;font-size:13px;font-weight:700;margin-right:8px}#peanec b{font:800 18px "Red Hat Display",sans-serif}#peanec p{margin:7px 0;font-size:17px}#peanec i{display:block;font-size:12.5px;color:#c4cdec}
 #peanec .li{display:flex;gap:8px;margin-top:8px}#peanec button{min-height:40px;padding:4px 14px;font-size:15px;border-radius:10px}
+.k_plan .fd{position:absolute;inset:0;opacity:max(.8,var(--a))}.k_plan .fd img{position:absolute;max-width:none;opacity:0}.k_plan .fd img.la{opacity:1}
+.k_plan .fd,.k_plan svg.g{transform-origin:0 0}.k_plan svg.g{position:absolute;inset:0}.k_plan .fd,.k_plan svg.g>*{transition:transform 1s linear}
+.k_plan em{position:absolute;right:5px;bottom:2px;max-width:96%;font:400 9px/1.2 "Red Hat Text",sans-serif;color:#16181b;background:#ffffffb0;padding:0 3px;border-radius:3px;text-shadow:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#gcarte .cache{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}

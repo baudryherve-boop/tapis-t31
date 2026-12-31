@@ -6,7 +6,7 @@ const ESSAI = true, KP = ESSAI ? 'coachT31essai.' : 'coachT31.';
 if (ESSAI) try { if (!localStorage.getItem(KP + 'copie')) { // premier lancement : copie des profils et réglages existants, sans rien modifier
   Object.keys(localStorage).filter(k => /^coachT31\.(users|v1)/.test(k)).forEach(k => localStorage.setItem(KP + k.slice(9), localStorage.getItem(k)));
   localStorage.setItem(KP + 'copie', '1'); } } catch(e) {}
-const VERSION = '1.5';
+const VERSION = '1.6';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS = ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'];
@@ -1219,7 +1219,28 @@ const BASES = {
   esri: {n:'Satellite Esri', u:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false', a:'© Esri, Maxar, Earthstar', mz:19},
   osm: {n:'OpenStreetMap', u:'https://tile.openstreetmap.org/{z}/{x}/{y}.png', a:'© OpenStreetMap', mz:19},
 };
+/* les fonds de l'IGN s'arrêtent à la France : ailleurs, le fond équivalent prend le relais */
+const FRANCE = [[51.15,2.3],[50.2,4.3],[49.5,6],[49.2,7.1],[48.98,8.25],[47.55,7.6],[47.3,6.95],[46.45,6.05],[46.15,5.95],[46.42,6.8],[45.9,7.05],[45.1,7.15],[44.1,7.7],[43.7,7.6],[42.9,6.5],[43.2,4],[42.42,3.3],[42.4,1.7],[42.7,.6],[43.35,-1.85],[46.2,-2.6],[47.9,-5.3],[48.8,-5.3],[49.8,-2],[50.9,1.4]];
+const OUTREMER = [[15.8,18.2,-63.2,-60.9],[14.3,15,-61.3,-60.7],[2,5.9,-54.7,-51.5],[-21.5,-20.8,55.1,55.9],[-13.1,-12.5,44.9,45.4],[41.3,43.1,8.5,9.6]];
+const enFrance = (a, o) => { let d = false; for (let i = 0, j = FRANCE.length - 1; i < FRANCE.length; j = i++) { const p = FRANCE[i], q = FRANCE[j]; if (p[0] > a !== q[0] > a && o < (q[1] - p[1])*(a - p[0])/(q[0] - p[0]) + p[1]) d = !d; } return d || OUTREMER.some(b => a > b[0] && a < b[1] && o > b[2] && o < b[3]); };
+const baseLieu = g => { const b = GS().base, p = g.pts[0]; return !BASES[b] ? 'osm' : b.startsWith('ign') && !enFrance(p[0], p[1]) ? (b === 'ignplan' ? 'osm' : 'esri') : b; };
+/* fond du petit plan ; null dans les mondes imaginaires, qui sont posés au milieu de l'océan */
+const baseIci = g => ['iles','foret','cite','planete'].includes(g.walk) ? null : baseLieu(g);
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+/* relief : par endroits, le service ne donne que des images vides aux niveaux les plus fins, et le sol disparaissait sous le coureur. Les trous sont comblés avec l'image du niveau au-dessus, agrandie */
+const RELIEF = new Map();
+const alti = async buf => { const b = await createImageBitmap(new Blob([buf]), {colorSpaceConversion:'none', premultiplyAlpha:'none'}), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; const x = c.getContext('2d', {willReadFrequently:true}); x.drawImage(b, 0, 0); return {c, x, d:x.getImageData(0, 0, b.width, b.height)}; };
+async function reliefLit(z, x, y, signal){
+  const rep = await fetch(DEM.replace('{z}', z).replace('{x}', x).replace('{y}', y), {signal}); if (!rep.ok) throw new Error('relief ' + rep.status);
+  const buf = await rep.arrayBuffer(), t = await alti(buf), p = t.d.data; let trou = false; for (let i = 0; i < p.length; i += 4) if (p[i] < 64) { trou = true; break; } // moins de -16 000 m : pas de mesure
+  if (!trou) return {buf, t}; if (z < 9) throw new Error('relief vide');
+  const m = (await reliefPere(z - 1, x >> 1, y >> 1)).t.d, W = m.width, q = m.data, H = (i, j) => { const k = (j*W + i)*4; return q[k]*256 + q[k+1] + q[k+2]/256; }, ox = (x & 1)*W/2, oy = (y & 1)*W/2;
+  for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const k = (j*W + i)*4; if (p[k] >= 64) continue;
+    const u = Math.max(0, Math.min(W - 1.001, ox + (i + .5)/2 - .5)), v = Math.max(0, Math.min(W - 1.001, oy + (j + .5)/2 - .5)), a = Math.floor(u), b = Math.floor(v), f = u - a, g = v - b, h = (H(a, b)*(1 - f) + H(a + 1, b)*f)*(1 - g) + (H(a, b + 1)*(1 - f) + H(a + 1, b + 1)*f)*g;
+    p[k] = h >> 8; p[k+1] = h & 255; p[k+2] = (h % 1)*256; p[k+3] = 255; }
+  t.x.putImageData(t.d, 0, 0); const png = await new Promise(ok => t.c.toBlob(ok, 'image/png')); return {buf: await png.arrayBuffer(), t};
+}
+function reliefPere(z, x, y){ const c = [z, x, y].join('/'); if (!RELIEF.has(c)) { const r = reliefLit(z, x, y); r.catch(() => RELIEF.delete(c)); RELIEF.set(c, r); if (RELIEF.size > 24) RELIEF.delete(RELIEF.keys().next().value); } return RELIEF.get(c); }
 const RELIEFS = [1, 1.5, 2, 2.5, 3];
 function loadMaplibre(){
   if (window.maplibregl) return Promise.resolve(window.maplibregl);
@@ -1238,11 +1259,12 @@ async function gpxMap3(box){
   if (!hasWebGL()) return gpxMap(box);
   let ml; try { ml = await loadMaplibre(); } catch(e) { return gpxMap(box); }
   if (!box.isConnected || CM) return;
-  const cfg = GS(), fin = finesse(), sources = {}, layers = [{id:'fond', type:'background', paint:{'background-color':'#dfe5ea'}}];
+  if (!loadMaplibre.relief) { loadMaplibre.relief = 1; ml.addProtocol('relief', async (p, ab) => { const [z, x, y] = p.url.slice(9).split('/').map(Number); return {data:(await reliefLit(z, x, y, ab && ab.signal)).buf.slice(0)}; }); }
+  const cfg = GS(), fond = baseLieu(g), fin = finesse(), sources = {}, layers = [{id:'fond', type:'background', paint:{'background-color':'#dfe5ea'}}];
   Object.entries(BASES).forEach(([k, b]) => { sources['b-' + k] = {type:'raster', tiles:[b.u], tileSize:fin.px, maxzoom:b.mz, attribution:b.a};
-    layers.push({id:'b-' + k, type:'raster', source:'b-' + k, layout:{visibility: k === cfg.base ? 'visible' : 'none'}}); });
-  sources.dem = {type:'raster-dem', tiles:[DEM], tileSize:256, maxzoom:15, encoding:'terrarium', attribution:'Relief : Mapzen/AWS Terrain Tiles'};
-  sources.hs = {type:'raster-dem', tiles:[DEM], tileSize:256, maxzoom:15, encoding:'terrarium'};
+    layers.push({id:'b-' + k, type:'raster', source:'b-' + k, layout:{visibility: k === fond ? 'visible' : 'none'}}); });
+  sources.dem = {type:'raster-dem', tiles:['relief://{z}/{x}/{y}'], tileSize:256, maxzoom:15, encoding:'terrarium', attribution:'Relief : Mapzen/AWS Terrain Tiles'};
+  sources.hs = {type:'raster-dem', tiles:['relief://{z}/{x}/{y}'], tileSize:256, maxzoom:15, encoding:'terrarium'};
   layers.push({id:'hs', type:'hillshade', source:'hs', paint:{'hillshade-exaggeration':.35, 'hillshade-shadow-color':'#1d2a4a'}});
   const coords = g.pts.map(p => [p[1], p[0]]);
   sources.route = {type:'geojson', data:{type:'Feature', geometry:{type:'LineString', coordinates:coords}}};
@@ -1256,7 +1278,7 @@ async function gpxMap3(box){
       bounds: coordsBounds(coords), fitBoundsOptions:{padding:40}, attributionControl:{compact:true}, maxPitch:80, pixelRatio:fin.dpr, pitchWithRotate:true, centerClampedToGround:false});
   } catch(e) { return gpxMap(box); }
   const dot = (cls) => { const d = document.createElement('div'); d.className = 'gmk ' + cls; return d; };
-  const me = new ml.Marker({element:dot('me')}).setLngLat(coords[0]).addTo(m);
+  const me = new ml.Marker({element:dot('me'), opacityWhenCovered:'1'}).setLngLat(coords[0]).addTo(m);
   new ml.Marker({element:dot('end')}).setLngLat(coords[coords.length-1]).addTo(m);
   const cm = CM = {gl:m, me, bearing:null, user:0, ml};
   m.on('error', e => { if (!cm.errs) { cm.errs = 1; console.warn('carte', e && e.error && e.error.message); } });
@@ -1270,6 +1292,7 @@ async function gpxMap3(box){
   for (const e of ['pointerdown', 'touchstart', 'wheel']) box.addEventListener(e, tient, {passive:true, capture:true, signal:(cm.stop = cm.stop || new AbortController()).signal});
   for (const e of ['pointerup', 'pointercancel', 'touchend', 'touchcancel', 'wheel']) box.addEventListener(e, lache, {passive:true, capture:true, signal:cm.stop.signal});
   m.on('load', () => { if (CM !== cm) return; applyMapMode(true); gpxProgress(); setTimeout(() => box.querySelectorAll('.maplibregl-compact-show').forEach(e => e.classList.remove('maplibregl-compact-show')), 4000); });
+  devoile(cm, box, coords);
   window.coachMap = () => CM;
 }
 function coordsBounds(c){ let a = [180, 90, -180, -90]; c.forEach(p => { a[0] = Math.min(a[0], p[0]); a[1] = Math.min(a[1], p[1]); a[2] = Math.max(a[2], p[0]); a[3] = Math.max(a[3], p[1]); }); return [[a[0], a[1]], [a[2], a[3]]]; }
@@ -1281,19 +1304,42 @@ function applyMapMode(first){
 }
 /* réglages de la carte : mode (2d, 3d), relief, base (fond), voir le volet « Carte » de pleinecran.js */
 function carteRegle(k, v, vif){
-  const c = GS(); c[k] = ['relief','fin','dist','angle'].includes(k) ? +v : v; if (!vif) save(); if (!CM || !CM.gl) return;
+  const c = GS(); c[k] = ['relief','fin','dist','angle'].includes(k) ? +v : v; if (!vif) save(); if (k === 'base') PE.plan(); if (!CM || !CM.gl) return;
   if (k === 'fin') { fermeCarte(); $('#gcarte').innerHTML = ''; return gpxMap3($('#gcarte')).then(() => { if (CM) CM.suite = 1; }); }
-  if (k === 'base') { if (BASES[v]) Object.keys(BASES).forEach(x => CM.gl.setLayoutProperty('b-' + x, 'visibility', x === v ? 'visible' : 'none')); }
+  if (k === 'base') { const f = baseLieu(traj()); Object.keys(BASES).forEach(x => CM.gl.setLayoutProperty('b-' + x, 'visibility', x === f ? 'visible' : 'none')); }
   else { CM.user = 0; applyMapMode(); }
 }
 const recentre = () => { if ($('#gfollow')) $('#gfollow').hidden = true; if (CM && CM.gl) { CM.user = 0; CM.recentre = 1; follow(true); CM.recentre = 0; } else if (CM && CM.m) CM.m.setView(CM.me.getLatLng(), Math.max(15, CM.m.getZoom())); };
 /* distance de la caméra au coureur, en mètres, pour un zoom donné, et l'inverse */
 const mzoom = m => 1.5*(m.getContainer().clientHeight || 600)*40075016/512, zoomDist = m => mzoom(m)*Math.cos(m.getCenter().lat*Math.PI/180)/2**m.getZoom(), distZoom = (m, d, lat) => Math.log2(mzoom(m)*Math.cos(lat*Math.PI/180)/d);
-/* angle le plus proche de celui demandé qui garde la caméra au-dessus du relief */
-function angleLibre(m, c, el, d, a){
-  const r = Math.PI/180, alt = q => { try { return m.queryTerrainElevation(q); } catch(e) { return null; } };
-  for (; a > 5; a -= 5) { let ok = true; for (const f of [1, .7, .4]) { const h = d*f*Math.sin(a*r), t = alt([c.lng - Math.sin(c.br*r)*h/(111320*Math.cos(c.lat*r)), c.lat - Math.cos(c.br*r)*h/110540]); if (t != null && el + d*f*Math.cos(a*r) < t + 6 + d*.02) { ok = false; break; } } if (ok) break; }
+/* vrai si le relief passe entre la caméra (position, altitude) et un point du sol */
+const solA = (m, lo, la) => { try { const h = m.queryTerrainElevation([lo, la]); return h < -1000 ? null : h; } catch(e) { return null; } };
+function cacheA(m, cam, p, n = 14, tol = 0){ for (let i = 1; i < n; i++) { const f = (i/n)**1.5, t = solA(m, p.lng + (cam.lng - p.lng)*f, p.lat + (cam.lat - p.lat)*f); if (t != null && p.alt + (cam.alt - p.alt)*f < t - tol) return true; } return false; }
+/* angle le plus proche de celui demandé qui garde la caméra au-dessus du relief, le coureur en vue, et si possible la suite du parcours */
+function angleLibre(m, c, el, d, a, av){
+  const r = Math.PI/180;
+  for (; a > 5; a -= 5) { let ok = true; const S = Math.sin(a*r), K = Math.cos(a*r);
+    for (const f of [1, .85, .7, .55, .4, .3, .2, .12, .06]) { const h = d*f*S, t = solA(m, c.lng - Math.sin(c.br*r)*h/(111320*Math.cos(c.lat*r)), c.lat - Math.cos(c.br*r)*h/110540); if (t != null && el + d*f*K < t + f*(6 + d*.02)) { ok = false; break; } }
+    if (ok) { const h = d*S, cam = {lng:c.lng - Math.sin(c.br*r)*h/(111320*Math.cos(c.lat*r)), lat:c.lat - Math.cos(c.br*r)*h/110540, alt:el + d*K}; ok = !cacheA(m, cam, {lng:c.lng, lat:c.lat, alt:el + 1.5}, 40) && !(av && a > 45 && cacheA(m, cam, av)); }
+    if (ok) break; }
   return Math.max(0, a);
+}
+/* le trajet reste visible à travers le relief : les parties cachées sont redessinées en pointillé par-dessus la carte */
+function devoile(cm, box, coords){
+  const m = cm.gl, cv = document.createElement('canvas'), x = cv.getContext('2d'); cv.className = 'cache'; m.getCanvasContainer().insertBefore(cv, m.getCanvas().nextSibling);
+  let P = [], tc = 0, attente = 0;
+  const calcul = () => { attente = 0; if (CM !== cm) return; tc = performance.now(); P = []; const q = m.transform; if (!m.terrain || !q.getCameraLngLat) return;
+    const l = q.getCameraLngLat(), cam = {lng:l.lng, lat:l.lat, alt:q.getCameraAltitude()}, g = traj(); if (!g) return; const km = walkKm(), z = Math.max(.4, zoomDist(m)/1000*2.5), a = Math.max(0, km - z), b = Math.min(g.km, km + z), N = 110;
+    for (let i = 0; i <= N; i++) { const k = a + (b - a)*i/N, e = eleAt(g.pts, k), t = solA(m, e[1], e[0]); P.push({lng:e[1], lat:e[0], alt:(t || 0) + 3, fait:k <= km, c: t != null && cacheA(m, cam, {lng:e[1], lat:e[0], alt:t + 3}, 24, 2)}); } };
+  const trace = () => { if (CM !== cm) return; if (performance.now() - tc > 250) calcul(); else if (!attente) attente = setTimeout(() => { calcul(); trace(); }, 260);
+    const r = window.devicePixelRatio || 1, W = box.clientWidth, H = box.clientHeight; if (cv.width !== Math.round(W*r) || cv.height !== Math.round(H*r)) { cv.width = Math.round(W*r); cv.height = Math.round(H*r); }
+    x.setTransform(r, 0, 0, r, 0, 0); x.clearRect(0, 0, W, H); if (!P.some(p => p.c)) return;
+    // un point derrière la caméra se projette n'importe où : on ne garde que ceux qui sont devant
+    const br = m.getBearing()*Math.PI/180, l = m.transform.getCameraLngLat(), kx = Math.cos(l.lat*Math.PI/180), S = P.map(p => { if ((p.lng - l.lng)*kx*Math.sin(br) + (p.lat - l.lat)*Math.cos(br) <= 0 && m.getPitch() > 20) return null; const s = m.project([p.lng, p.lat]); return Math.abs(s.x) < 4*W && Math.abs(s.y) < 4*H ? s : null; });
+    x.lineCap = 'round'; x.lineJoin = 'round';
+    for (const [w, coul] of [[8, () => 'rgba(11,20,51,.6)'], [4.5, p => p.fait ? '#f7e463' : '#4fc1c6']]) { x.lineWidth = w; x.setLineDash([3, 10]);
+      for (const f of [true, false]) { x.beginPath(); let u = false; for (let i = 1; i < P.length; i++) { const A = S[i-1], B = S[i]; if (!A || !B || P[i].fait !== f || !(P[i].c || P[i-1].c)) { u = false; continue; } if (!u) x.moveTo(A.x, A.y); x.lineTo(B.x, B.y); u = true; } x.strokeStyle = coul({fait:f}); x.stroke(); } } };
+  cm.trace = trace; cm.caches = () => P.filter(p => p.c).length; m.on('render', trace);
 }
 /* caméra de poursuite : derrière le coureur, orientée vers la suite du parcours, à la distance et à l'angle choisis */
 function follow(now){
@@ -1305,7 +1351,7 @@ function follow(now){
   let br = bearingOf(km + .15 > g.km ? back : here, km + .15 > g.km ? here : ahead);
   if (CM.bearing == null) CM.bearing = br; else { let d = ((br - CM.bearing + 540) % 360) - 180; CM.bearing = (CM.bearing + d*.35 + 360) % 360; }
   const H = m.getContainer().clientHeight || 600, tgt = {lng:here[1], lat:here[0], br: cfg.suivi === 'nord' ? 0 : CM.bearing}, D = cfg.dist, z = distZoom(m, D, here[0]);
-  if (three) { let el = 0; try { el = m.queryTerrainElevation([tgt.lng, tgt.lat]) || 0; } catch(e) {} tgt.an = angleLibre(m, tgt, el, D, cfg.angle); } else tgt.an = 0;
+  if (three) { let el = 0; try { el = m.queryTerrainElevation([tgt.lng, tgt.lat]) || 0; } catch(e) {} const s = eleAt(g.pts, Math.min(g.km, km + Math.min(.12, D*.0003))), t = solA(m, s[1], s[0]); const an = angleLibre(m, tgt, el, D, cfg.angle, t == null ? null : {lng:s[1], lat:s[0], alt:t + 4}); CM.an = now || CM.an == null ? an : Math.min(an, CM.an + 2); tgt.an = CM.an; } // redresse tout de suite, se recouche doucement else tgt.an = 0;
   tgt.z = z; const c0 = m.getCenter(), from = {lng:c0.lng, lat:c0.lat, br:m.getBearing(), z:m.getZoom(), an:m.getPitch()}, t0 = performance.now(), dur = now ? 600 : 1000;
   cancelAnimationFrame(CM.raf);
   const stepCam = t => { const k = Math.max(0, Math.min(1, (t - t0)/dur)), d = ((tgt.br - from.br + 540) % 360) - 180;
@@ -1355,7 +1401,7 @@ function bindDecor(){ const f = () => document.querySelectorAll('.dsel').forEach
 const wk = () => (L.sess.gpx && L.sess.gpx.walk) || (L.sess.decor && L.sess.decor.walk);
 const walkKm = () => L.sess.gpx ? gpxKm() : (L.sess.decor.from + L.dist) % L.sess.decor.km;
 /* réglages des balades : lumière, météo, sons, radio */
-const WS = () => S.settings.balade && 'anfreq' in S.settings.balade ? S.settings.balade : (S.settings.balade = Object.assign({amb:'soir', met:'clair', date:'', jourv:'non', sais:'printemps', dvoit:60, dpiet:120, faune:true, qual:'max', fov:0, ips:false, palier:-1, bat:false, v:4.2, adapt:'effort', pas:40, survol:true, voix:true, fant:true, photot:7, photod:150, but:0, vol:.5, air:'lieu', vmus:25, plan:'tourne', zoom:2000,
+const WS = () => S.settings.balade && 'anfreq' in S.settings.balade ? S.settings.balade : (S.settings.balade = Object.assign({amb:'soir', met:'clair', date:'', jourv:'non', sais:'printemps', dvoit:60, dpiet:120, faune:true, qual:'max', fov:0, ips:false, palier:-1, bat:false, v:4.2, adapt:'effort', pas:40, survol:true, voix:true, fant:true, photot:7, photod:150, but:0, vol:.5, air:'lieu', vmus:25, plan:'tourne', pfond:'carte', zoom:2000,
   meteo:false, bruit:true, mus:true, radio:'', rvol:60, photo:true, vue:'yeux', an:true, anth:'tout', anfreq:3, anvoix:true}, S.settings.balade || {}, {ralenti:false})); // 1.5 : la vue reste dans l'axe du coureur, sauf si « Regarder les monuments » est coché ensuite
 // ce que la vue 3D reçoit : mêmes noms que ses propres réglages
 const vueOpt = () => { const o = WS(), r = {}; for (const k of ['amb','date','jourv','sais','dvoit','dpiet','faune','vue','fov','qual','ips','palier','bat','pas','ralenti','photo','photot','photod','vol','air','vmus','plan','zoom']) r[k] = o[k]; if (o.qual === 'perso') for (const k in o) if (k.startsWith('q_')) r[k] = o[k]; r.meteo = o.amb === 'lieu' && o.meteo ? LMAP && LMAP.met || 'clair' : o.met; return r; };
@@ -1457,7 +1503,7 @@ function gpxBalade(){
 }
 /* quitte une balade à peine commencée pour choisir un autre trajet ou une séance */
 function abandon(vers){ if (vers === 'live') { S.decor = wk(); S.settings.classique = false; save(); } L.on = false; radioStop(); clearLive(); clearInterval(tick); if (location.hash === '#' + vers) route(); else location.hash = vers; }
-const PE = PleinEcran({$, esc, L, get S(){ return S; }, save, r1, fmin, toast, WS, WVUES, curV, walkKm, totalRem, resteKm, anecdote, anecCompte, anecOublie, FINESSES, ghostInfo, ringBg, fitLive, voiceHelp, options:vueOpt, poste:vuePoste, pousse:() => LMAP && LMAP.walk && walkSend(walkKm()), vue:vueSuivante, carte:basculeCarte, enCarte, traj, wk, GS, BASES, RELIEFS, carteRegle, recentre, ecranClassique, vueCarte, VERSION, fh, kmf, eleAt, liens:() => ({tapis:!!BT.tread, cardio:!!BT.hrDev || curHr() > 0}), connecte:q => q === 'cardio' ? connectHr() : connectTread(), reallure, allureVoulue, abandon, gpx:gpxBalade,
+const PE = PleinEcran({$, esc, L, get S(){ return S; }, save, r1, fmin, toast, WS, WVUES, curV, walkKm, totalRem, resteKm, anecdote, anecCompte, anecOublie, FINESSES, ghostInfo, ringBg, fitLive, voiceHelp, options:vueOpt, poste:vuePoste, pousse:() => LMAP && LMAP.walk && walkSend(walkKm()), vue:vueSuivante, carte:basculeCarte, enCarte, traj, baseIci, wk, GS, BASES, RELIEFS, carteRegle, recentre, ecranClassique, vueCarte, VERSION, fh, kmf, eleAt, liens:() => ({tapis:!!BT.tread, cardio:!!BT.hrDev || curHr() > 0}), connecte:q => q === 'cardio' ? connectHr() : connectTread(), reallure, allureVoulue, abandon, gpx:gpxBalade,
   radio, radioVol:() => { if (RAD.a) RAD.a.volume = WS().rvol/100; }, radioNom:() => RAD.id ? RADIOS.find(r => r[0] === RAD.id)[1] : '', radios:() => { const id = wk(); return [['','Aucune'], ...RADIOS.slice().sort((a, b) => b[4].includes(id) - a[4].includes(id)).map(r => [r[0], r[1] + ', ' + r[2] + (r[4].includes(id) ? ' (de ce lieu)' : '')])]; }});
 
 /* ---------- fantôme GPX ---------- */
