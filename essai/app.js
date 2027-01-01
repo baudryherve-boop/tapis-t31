@@ -6,7 +6,7 @@ const ESSAI = true, KP = ESSAI ? 'coachT31essai.' : 'coachT31.';
 if (ESSAI) try { if (!localStorage.getItem(KP + 'copie')) { // premier lancement : copie des profils et réglages existants, sans rien modifier
   Object.keys(localStorage).filter(k => /^coachT31\.(users|v1)/.test(k)).forEach(k => localStorage.setItem(KP + k.slice(9), localStorage.getItem(k)));
   localStorage.setItem(KP + 'copie', '1'); } } catch(e) {}
-const VERSION = '1.8';
+const VERSION = '1.9';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS = ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'];

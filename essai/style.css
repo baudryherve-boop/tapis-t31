@@ -309,7 +309,7 @@ body.locked #tabs,body.locked header#top{pointer-events:none;opacity:.35}
 .live.gfs{position:relative;display:block;overflow:hidden;border-radius:18px;background:#0d1840}
 .gmapfs{position:absolute;inset:0;z-index:0}
 .gmapfs svg{background:#0d1840}
-.gfs .med{position:absolute;z-index:2;background:rgba(11,20,51,.78);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:6px 10px;color:var(--ink);max-width:46%}
+.gfs .med{position:absolute;z-index:2;background:rgba(11,20,51,.86);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:6px 10px;color:var(--ink);max-width:46%}
 .gfs .med small{color:var(--mute);font-size:12px;display:block;line-height:1.2}
 .gfs .med .tgt{font-size:11px}
 .gfs .mbig{font-size:clamp(26px,4.4vh,44px);font-weight:800;line-height:1.05}

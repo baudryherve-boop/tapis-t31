@@ -9,7 +9,7 @@ import {traa as traaFin} from './traa-fin.js';
 import {bloom} from 'three/addons/tsl/display/BloomNode.js';
 import {denoise} from 'three/addons/tsl/display/DenoiseNode.js';
 import {FIN as FINB,BRUIT,SOL,AMB,OEIL} from './monde.js';
-import {visages,FINIR,reglages,TYPES,accorder,mesurer,cotes,MARGE} from './large.js';
+import {FINIR,reglages,TYPES,accorder,mesurer,decouper,camerasCoupees} from './large.js';
 import {programme,noeud,suivreTextures,vitesse,VP} from './gpu.js';
 const {pass,mrt,output,normalView,diffuseColor,vec4,vec3,vec2,float,mix,uniform,screenUV,unpackRGBToNormal,packNormalToRGB,sample,step,normalize,dot,pow,smoothstep,getViewPosition,expression,Fn,Loop,screenCoordinate,property}=N;
 const BRUME=`vec3 aces(vec3 c){return c;}
@@ -54,17 +54,23 @@ export function chaineGPU(rendu,R){const Q={lumiere:R.q_lum,reflets:R.q_ref,liss
   f.preparer=async(scene,camera)=>{avant(scene,camera);try{await Promise.race([P.compileAsync(rendu),new Promise(r=>setTimeout(r,15000))])}catch(e){console.warn(e)}};f.regle=regle;f.fin=clore;f.fins=R=>{const h=Q.halo>0;u.nette.value=R.q_net/100;Q.halo=u.fh.value=R.q_halo/100;Q.rayons=Q.halo>0;if(h!==Q.halo>0&&sc0)pipe=(clore(),null)};return f}
 
 // très grand champ, version WebGPU : voir large.js
-export function chaineLargeGPU(rendu){const u=reglages(),V=visages(),B=new T.Vector2();let R=[],pipe=null,cle='',vu=100;accorder(u);
+export function chaineLargeGPU(rendu,lis=1){const u=reglages(),K=camerasCoupees(),B=new T.Vector2(),nf={value:new T.Vector2(.15,9000)};let R=[],X=[],pipe=null,cle='',vu=100,vues=null;accorder(u);
   const clore=()=>{pipe?.dispose();pipe=null;for(const r of R){r.depthTexture?.dispose();r.dispose()}R=[]};
-  const monter=(a,b)=>{clore();V.refaire();for(let i=0;i<5;i++){const n=i?b:a,r=new T.RenderTarget(n,n,{type:T.HalfFloatType,samples:0,depthTexture:new T.DepthTexture(n,n)});R.push(r)}
-    const U=screenUV,{If,texture}=N,n=k=>noeud(u[k]),C=R.map(r=>texture(r.texture)),Z=R.map(r=>texture(r.depthTexture)),M=V.M.map(m=>noeud(m)),nf=noeud(V.nf);
+  const poser=()=>vues.forEach((v,i)=>{const x=X[i];x.d.value.copy(v.d);x.a.value.set(1,0,0).applyQuaternion(v.q);x.h.value.set(0,1,0).applyQuaternion(v.q);x.r.value.set(v.l,v.b,1/(v.r-v.l),1/(v.t-v.b))});
+  const monter=()=>{clore();X=vues.map(()=>({d:{value:new T.Vector3()},a:{value:new T.Vector3()},h:{value:new T.Vector3()},r:{value:new T.Vector4()}}));poser();R=vues.map(v=>new T.RenderTarget(v.w,v.h,{type:T.HalfFloatType,samples:0,depthTexture:new T.DepthTexture(v.w,v.h)}));
+    const U=screenUV,{If,texture}=N,n=k=>noeud(u[k]),C=R.map(r=>texture(r.texture)),Z=R.map(r=>texture(r.depthTexture)),M=X.map(x=>({d:noeud(x.d),a:noeud(x.a),h:noeud(x.h),r:noeud(x.r)})),nf_=noeud(nf);
     const rayon=a=>{const p=a.mul(2).sub(1).mul(vec2(1,-1)).mul(n('ech')).toVar(),r=p.length().max(1e-6).toVar(),t=N.atan(r).add(N.asin(r.mul(n('k_')).div(r.mul(r).add(1).sqrt()).clamp(-1,1))).toVar();return vec3(p.div(r).mul(t.sin()),t.cos().negate())};
-    const lire=v=>{const w=n('vm').mul(vec4(v,0)).xyz.toVar(),a=v.abs().toVar(),s=vec4(0).toVar();const f=i=>()=>{const l=M[i].mul(vec4(w,0)).xyz.toVar(),p=l.xy.div(l.z.negate().max(1e-4)).clamp(-MARGE,MARGE).toVar(),e=vec2(p.x,p.y.negate()).div(MARGE).mul(.5).add(.5).toVar(),d=Z[i].sample(e).r.toVar();s.assign(vec4(C[i].sample(e).level(0).rgb,N.select(d.greaterThanEqual(1),float(-1),nf.x.mul(nf.y).div(nf.y.sub(d.mul(nf.y.sub(nf.x)))).mul(vec3(p,1).length()))))};
-      If(v.z.negate().greaterThanEqual(a.x.max(a.y)),f(0)).ElseIf(a.x.greaterThanEqual(a.y).and(v.x.greaterThan(0)),f(1)).ElseIf(a.x.greaterThanEqual(a.y),f(2)).ElseIf(v.y.greaterThan(0),f(3)).Else(f(4));return s};
-    const tout=Fn(()=>{const v=rayon(U).toVar(),px=n('px'),e=lire(v),c=e.rgb.toVar();for(const o of[[.5,.12],[.12,-.5],[-.38,.38]])c.addAssign(lire(rayon(U.add(px.mul(vec2(...o)))).toVar()).rgb);
-      const ent={U:['vec2',U],cc_:['vec3',c.mul(.25)],vw_:['vec3',normalize(n('vm').mul(vec4(v,0)).xyz)],D_:['float',e.a]};for(const k in TYPES)ent[k]=[TYPES[k],n(k)];
+    // chaque direction est lue dans la vue dont l'axe est le plus proche ; 4e valeur : distance, négative pour le ciel
+    const lire=(v,prof)=>{const s=vec4(0).toVar(),D=M.map(m=>dot(v,m.d).toVar());const f=i=>()=>{const m=M[i],z=D[i].max(1e-4),p=vec2(dot(v,m.a),dot(v,m.h)).div(z).toVar(),q=p.sub(m.r.xy).mul(m.r.zw),e=vec2(q.x,float(1).sub(q.y)).toVar();
+        if(!prof){s.assign(vec4(C[i].sample(e).level(0).rgb,0));return}const d=Z[i].sample(e).r.toVar();s.assign(vec4(C[i].sample(e).level(0).rgb,N.select(d.greaterThanEqual(1),float(-1),nf_.x.mul(nf_.y).div(nf_.y.sub(d.mul(nf_.y.sub(nf_.x)))).mul(vec3(p,1).length()))))};
+      if(M.length===1)f(0)();else{let c=null;for(let i=0;i<M.length-1;i++){let t=null;for(let j=i+1;j<M.length;j++){const g=D[i].greaterThanEqual(D[j]);t=t?t.and(g):g}c=c?c.ElseIf(t,f(i)):If(t,f(i))}c.Else(f(M.length-1))}return s};
+    const tout=Fn(()=>{const v=rayon(U).toVar(),px=n('px'),e=lire(v,true),c=e.rgb.toVar();
+      if(lis){// bords en escalier : un lissage le long du bord, seulement là où il y en a un ; ailleurs, un peu de netteté
+        const g=[[1,0],[-1,0],[0,1],[0,-1]].map(o=>lire(rayon(U.add(px.mul(vec2(...o)))).toVar()).rgb.toVar()),l=a=>dot(a,vec3(.3,.59,.11)).max(0).sqrt().toVar(),[a,b,h,k]=g.map(l),m=l(c),ma=m.max(a).max(b).max(h).max(k),mi=m.min(a).min(b).min(h).min(k),bo=smoothstep(.10,.28,ma.sub(mi).div(ma.add(.08))),moy=g[0].add(g[1]).add(g[2]).add(g[3]).mul(.25).toVar();
+        c.assign(mix(c.add(c.sub(moy).mul(.25)).max(c.mul(.8)).min(c.mul(1.2)),mix(c,moy,.42),bo))}
+      const ent={U:['vec2',U],cc_:['vec3',c],vw_:['vec3',normalize(n('vm').mul(vec4(v,0)).xyz)],D_:['float',e.a]};for(const k in TYPES)ent[k]=[TYPES[k],n(k)];
       return programme(FINIR()+`void main(){vec3 c=finir(cc_,vw_,D_,U,1.-U.y);c+=(fract(sin(dot(U/px,vec2(12.99,78.23)))*43758.5)-.5)*.012;sortie_=vec4(c,1.);}`,{entrees:ent,seul:true,glob:{sortie_:'vec4'},sortie:['vec4','u_sortie_']})()});
     pipe=new T.RenderPipeline(rendu);pipe.outputColorTransform=false;pipe.outputNode=tout()};
-  const f=(scene,cam,tps,tout)=>{rendu.getDrawingBufferSize(B);const F=mesurer(u,vu,cam,B.x,B.y,tps),[a,b]=cotes(F,B.x,B.y,1.55),c=a+'/'+b;if(c!==cle||!pipe){cle=c;monter(a,b)}suivreTextures();
-    for(const i of V.suivre(cam,tout)){rendu.setRenderTarget(R[i]);rendu.render(scene,V.C[i])}rendu.setRenderTarget(null);pipe.render()};
+  const f=(scene,cam,tps)=>{rendu.getDrawingBufferSize(B);const F=mesurer(u,vu,cam,B.x,B.y,tps),c=vu+'/'+B.x+'/'+B.y;if(c!==cle||!pipe){cle=c;const n=vues?.length;vues=decouper(F,B.x,B.y);if(n!==vues.length||!pipe)monter();else{poser();vues.forEach((v,i)=>{if(R[i].width!==v.w||R[i].height!==v.h)R[i].setSize(v.w,v.h)})}f.points=vues.reduce((a,v)=>a+v.w*v.h,0);f.vues=vues}
+    nf.value.set(cam.near,cam.far);suivreTextures();K.poser(vues,cam);vues.forEach((v,i)=>{rendu.setRenderTarget(R[i]);rendu.render(scene,K.C[i])});rendu.setRenderTarget(null);pipe.render()};
   f.champ=v=>{vu=v};f.regle=()=>accorder(u);f.fins=()=>{};f.preparer=async()=>{};f.fin=clore;return f}

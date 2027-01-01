@@ -19,7 +19,7 @@ import {PRESETS,CURSEURS,CLES,BORNES,OMBRES,dessinerCurseurs} from './qualite.js
 import {facadesRelief} from './relief.js';
 import {PRE as PREC,chargerPrecalc} from './precalc.js';
 import {chargerPietons,marcheur,passants,cycle,MARCHE,ARRET,COURSE} from './pietons.js';
-import {FIN,refaireOmbres,matieres,AMB,ambiance,eclairer,uVille} from './monde.js';
+import {FIN,SOBRE,refaireOmbres,matieres,AMB,ambiance,eclairer,uVille} from './monde.js';
 import {journee,moment,affluence} from './heure.js';
 import {gpx,horaire,enregistrer} from './gpx.js';
 import {chargerNature,poserNature,NAT} from './nature.js';
@@ -73,8 +73,8 @@ let Q=PRESETS.eq;const perso=()=>OPT.qual==='perso',ratioVoulu=()=>Math.max(.5,M
 function qualite(n){niv=n;Q=perso()?Object.fromEntries(CLES.map(k=>[k,+OPT[k]])):{...PRESETS[NIV[n]]};if(FIXE)for(const k of CLES)if(har(k))Q[k]=+har(k);if(!perso())for(const k of CLES)OPT[k]=Q[k];monterImage();ombres();DENS.veg=Q.q_veg/100;ratio=ratioVoulu();ARBRES?.()}
 // au-delà de 100°, une perspective étire les bords : une autre chaîne d'image réunit cinq vues
 let LARGE=false;const champLarge=()=>OPT.fov>100;
-function monterImage(){image?.fin();LARGE=champLarge();image=LARGE?GPU?chaineLargeGPU(rendu):chaineLarge(rendu,Q.q_lis?4:0):GPU?chaineGPU(rendu,Q):chaine(rendu,!Q.q_lum,Q.q_lis?4:0);if(LARGE)image.champ(OPT.fov);if(Q.q_ref<2){uVille.uEnvOn.value=0;uVille.uEnv.value=VIDE}rx=1e9}
-function ombres(){const[t,r]=OMBRES[Q.q_omb],s=soleil.shadow;PREC.u.uPreP.value=r;if(s.mapSize.x===t&&s.camera.right===r)return;Object.assign(s.camera,{left:-r,right:r,top:r,bottom:-r});s.camera.updateProjectionMatrix();if(s.mapSize.x!==t){s.mapSize.setScalar(t);if(GPU)s.map?.setSize(t,t);else{s.map?.dispose();s.map=null}}RO=r;rendu.shadowMap.needsUpdate=true;if(GPU)s.needsUpdate=true}
+function monterImage(){image?.fin();LARGE=champLarge();image=LARGE?GPU?chaineLargeGPU(rendu,Q.q_lis):chaineLarge(rendu,Q.q_lis?4:0):GPU?chaineGPU(rendu,SOBRE.v>1&&!perso()?{...Q,q_lum:0}:Q):chaine(rendu,!Q.q_lum,Q.q_lis?4:0);if(LARGE)image.champ(OPT.fov);if(Q.q_ref<2){uVille.uEnvOn.value=0;uVille.uEnv.value=VIDE}rx=1e9}
+function ombres(){const[t_,r]=OMBRES[Q.q_omb],t=SOBRE.v?Math.min(2048,t_):t_,s=soleil.shadow;PREC.u.uPreP.value=r;if(s.mapSize.x===t&&s.camera.right===r)return;Object.assign(s.camera,{left:-r,right:r,top:r,bottom:-r});s.camera.updateProjectionMatrix();if(s.mapSize.x!==t){s.mapSize.setScalar(t);if(GPU)s.map?.setSize(t,t);else{s.map?.dispose();s.map=null}}RO=r;rendu.shadowMap.needsUpdate=true;if(GPU)s.needsUpdate=true}
 let ARBRES=null;
 
 // essai de l'appareil : de la qualité la plus fine à la plus légère, on garde la première qui reste fluide (10 s au plus)
@@ -330,11 +330,15 @@ function fiche(p){$('ftitre').textContent=p.n;const L=DITS.map(d=>[Math.abs(d.s-
 
 // ---- image ----
 let ratio=RAT,ox=1e9,oz=0,horl=0;
-let plaf=1.25,tC=0,nC=0,sC=0,cran=0,lents=0;const BAS=.76;
-// vise la définition la plus haute qui tient 33 images/s ; peu de changements, et sous les trois quarts seulement si 32 images/s ne tiennent pas
-function tenir(e,t){if(!pret||e>400){nC=sC=0;return}if(!tC)tC=t+2500;if(t<tC)return;nC++;sC+=e;if(sC<2200||nC<12)return;const m=sC/nC*(OPT.bat?.72:1);nC=sC=0;   // écran limité à 30 images/s : seuils décalés d'autant
- if(m>31){const b=reduit<=BAS+.001&&cran?.5:BAS;if(reduit>b+.001){plaf=Math.max(b,reduit*.96);reduit=Math.max(b,reduit*Math.max(.75,Math.min(.95,Math.sqrt(28.5/m))));cadrer()}else cran=1;lents=t;tC=t+900}
- else if(m<25&&reduit<plaf-.02){reduit=Math.min(plaf,reduit*Math.min(1.12,Math.sqrt(28/m)));cadrer();tC=t+900}else if(m<25&&t-lents>30000)plaf=Math.min(1.25,plaf+.03)}
+let plaf=1.25,tC=0,nC=0,sC=0,cran=0,lents=0,dF=null;const FLU=(()=>{try{return JSON.parse(memo('ny-fluide'))||{}}catch{return{}}})(),cF=()=>(C.nat?'n':'v')+(champLarge()?'l':'');
+// repart de ce qui a été trouvé la dernière fois, pour ce genre de lieu et ce genre de vue
+function reprendre(){const k=cF();if(dF===k)return;dF=k;const f=FLU[k]||{r:mobile?.8:1,c:0};reduit=Math.max(.42,Math.min(1,f.r*1.03));plaf=1.25;tC=nC=sC=0;alleger(f.c||0);cadrer()}
+const retenir=()=>{FLU[dF]={r:+reduit.toFixed(3),c:cran};memo('ny-fluide',JSON.stringify(FLU))};
+function alleger(n){if(n===cran)return;cran=SOBRE.v=n;uVille.uDet.value=n>1?0:1;ombres();if(!perso()&&!LARGE)monterImage();ARBRES?.()}
+// vise la définition la plus haute qui tient 33 images/s ; sous les six dixièmes, les formes et les ombres s'allègent d'abord
+function tenir(e,t){if(!pret||e>900){nC=sC=0;return}reprendre();if(!tC)tC=t+1500;if(t<tC)return;nC++;sC+=e;if(sC<1200||nC<8)return;const m=sC/nC*(OPT.bat?.72:1);nC=sC=0;   // écran limité à 30 images/s : seuils décalés d'autant
+ if(m>30.8){const b=cran>1?.42:.6;plaf=Math.max(.42,reduit*.97);if(cran<2&&(m>48||reduit<=b+.001))alleger(cran+1);if(reduit>b+.001){reduit=Math.max(b,reduit*Math.max(.6,Math.min(.95,Math.sqrt(28/m))));cadrer()}lents=t;tC=t+700;retenir()}
+ else if(m<25&&reduit<plaf-.02){reduit=Math.min(plaf,1.25,reduit*Math.min(1.12,Math.sqrt(28/m)));cadrer();tC=t+900;retenir()}else if(m<25&&t-lents>30000){if(cran&&reduit>=.95&&m<21){alleger(cran-1);lents=t;retenir()}else plaf=Math.min(1.25,plaf+.03)}}
 function cadrer(){const w=innerWidth,h=innerHeight;ratio=ratioVoulu();rendu.setPixelRatio(ratio);rendu.setSize(w,h,false);cam.aspect=w/h;cam.fov=OPT.fov>=30?Math.min(100,OPT.fov):w<h?74:62;if(LARGE!==champLarge())monterImage();if(LARGE)image.champ(OPT.fov);   // champ vertical en degrés ; 0 : selon la forme de l'écran
  cam.updateProjectionMatrix();profil(true)}
 addEventListener('resize',cadrer);
@@ -348,7 +352,7 @@ function dessiner(dt=0){horl+=dt;temps.value=horl%2000;let cap=o.cap+dC,inc=o.in
  pasPh+=dt*(guide?vG>.15?cadence(Math.min(14,vG*3.6)):0:but?.95:0);if((FA||TAPIS)&&guide&&ecart!==null&&Math.abs(ecart)>3.5&&Math.abs(ecart)<220){const[x,z]=surP(gs);const q=pose_(gs,Math.max(.5,vG));spectre?.(true,x,altR(gs),z,capP(gs),q.ph,q.fa)}else spectre?.(false);
  // l'ombre fine suit le regard, calée sur ses propres pixels
  const a=vol?cap:VU.active==='yeux'?o.cap+dC:VU.active==='face'?o.cap+Math.PI:o.cap,cxs=o.x+Math.sin(a)*RO*.55,czs=o.z-Math.cos(a)*RO*.55,g=RO/8;ox=Math.round(cxs/g)*g;oz=Math.round(czs/g)*g;soleil.target.position.set(ox,Math.max(terrain(ox,oz),o.y-6),oz);soleil.position.copy(SOL).multiplyScalar(85).add(soleil.target.position);soleil.target.updateMatrixWorld();
- imgs++;if(!(imgs%(cran?4:Q.q_omb<3?2:1))){rendu.shadowMap.needsUpdate=true;if(GPU)soleil.shadow.needsUpdate=true}if(Q.q_ref>1&&!vol)reflets();cam.updateMatrixWorld();habituer(cam,FIXE?0:dt);image(scene,cam,temps.value,FIXE)}
+ imgs++;if(!(imgs%(cran?4:Q.q_omb<3?2:1))){rendu.shadowMap.needsUpdate=true;if(GPU)soleil.shadow.needsUpdate=true}if(Q.q_ref>1&&!vol&&!(C.nat&&!AMB.mou))reflets();cam.updateMatrixWorld();habituer(cam,FIXE?0:dt);image(scene,cam,temps.value,FIXE)}
 let roul=0,imgs=1,tl=0,av=0,tm=0,tmi=0,moy=20,tq=0,rate2=0,vuV=0;
 let ipsN=0,ipsT=0;
 function pas(t){if(OPT.bat&&t-av<31)return;const reel=t-av;if(OPT.ips&&reel>0&&reel<1000){ipsN++;ipsT+=reel;if(ipsT>700){$('f_ips').textContent=Math.round(ipsN*1000/ipsT)+' images/s, '+(GPU?'WebGPU':'WebGL')+', '+rendu.domElement.width+' x '+rendu.domElement.height;ipsN=ipsT=0}}const dt=Math.max(0,Math.min(.1,reel/1000||.016));av=t;let bouge=false;
@@ -376,7 +380,7 @@ const cris=parc=>{if(C.reve)return{iles:['oiseau'],foret:['grillon']}[C.reve]||[
 document.addEventListener('visibilitychange',()=>{pauseSon(document.hidden);if(document.hidden)parole?.cancel()});
 cv.addEventListener('webglcontextlost',e=>{e.preventDefault();versAppli({echec:true});$('attente').hidden=false;$('attente').style.opacity=1;$('etat').textContent="L'affichage 3D s'est interrompu. Rechargez la page."});
 const rate=e=>{console.error(e);$('attente').hidden=false;$('attente').style.opacity=1;$('etat').textContent="Le trajet n'a pas pu se charger. Vérifiez la connexion, puis rechargez la page."};
-window.balade={PRE:PREC,T,cam,o,surP:s=>surP(s),capP,altR:s=>altR(s),get LG(){return LG},get DITS(){return DITS},get scene(){return scene},get C(){return C},dessiner,pas,allerA,charger,texteGpx,rendu,ok,libre0,nature,alt,tablier,terrain,voisin,plan,OPT,F,survoler,get vol(){return vol},fiche:i=>fiche(POIS[i]),vue:v=>{OPT.vue=v},VU,CARN,vignette,get SEA(){return SEA},get FINI(){return FINI},get LP(){return LP},etat:()=>({niv,ratio,ecart,vG,TF:TF.at(-1),guide,sG,dit,vit,pret,id:C.id,nt,nEcr})};
+window.balade={tenir,get flu(){return{reduit,plaf,cran,FLU,pts:image?.points,nv:image?.vues?.length}},PRE:PREC,T,cam,o,surP:s=>surP(s),capP,altR:s=>altR(s),get LG(){return LG},get DITS(){return DITS},get scene(){return scene},get C(){return C},dessiner,pas,allerA,charger,texteGpx,rendu,ok,libre0,nature,alt,tablier,terrain,voisin,plan,OPT,F,survoler,get vol(){return vol},fiche:i=>fiche(POIS[i]),vue:v=>{OPT.vue=v},VU,CARN,vignette,get SEA(){return SEA},get FINI(){return FINI},get LP(){return LP},etat:()=>({niv,ratio,ecart,vG,TF:TF.at(-1),guide,sG,dit,vit,pret,id:C.id,nt,nEcr})};
 regler(garde_('ny-vitesse'));const veut=TAPIS||(FIXE?location.hash.split(/[=&]/)[1]:garde_('ny-trajet'));
 await charger(TRAJETS.some(t=>t.id===veut)?veut:TRAJETS[0].id);
 $('bessai').onclick=()=>{OPT.qual='auto';garderOpt();fermer();essayer()};if(!!OPT.pgpu!==GPU){OPT.pgpu=GPU;OPT.palier=-1}

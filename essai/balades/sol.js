@@ -19,7 +19,7 @@ else{float fl=step(7.5,t)*step(t,8.5);vec3 v=normalize(vMonde-cameraPosition);fl
 diffuseColor.rgb=c;`;
 // ville : enrobé et dalles modelés avec Blender
 const FINV=`if(t<2.5){float f1=1.-smoothstep(16.,48.,d);if(f1>0.){vec3 V_=normalize(cameraPosition-vMonde);float pz=1.-smoothstep(4.,9.,d);float l_=log2(max(max(fwidth(P.x),fwidth(P.y))*680.,1.));vec2 q_;vec3 k_,n_;float am=1.;
-if(t<1.5){q_=P/1.5;if(pz>0.)q_=creuse(4.,q_,-V_.xz/max(V_.y,.3)*.007*pz,l_);vec2 q2=q_*.81+.43;float m=smoothstep(.4,.6,gr(P*.23));k_=mix(fc(4.,q_),fc(4.,q2),m);n_=mix(fr3(4.,q_),fr3(4.,q2),m);vec2 x_=n_.xy*2.-1.;nf_=normalize(vec3(x_.x*1.1,1.,x_.y*1.1));c=mix(c,mix(c,vec3(.105,.105,.108)*(.72+.6*g),.45)*mix(vec3(1.),k_,.9),f1);}
+if(t<1.5){q_=P/1.5;if(pz*uDet>0.)q_=creuse(4.,q_,-V_.xz/max(V_.y,.3)*.007*pz,l_);vec2 q2=q_*.81+.43;float m=smoothstep(.4,.6,gr(P*.23));k_=mix(fc(4.,q_),fc(4.,q2),m);n_=mix(fr3(4.,q_),fr3(4.,q2),m);vec2 x_=n_.xy*2.-1.;nf_=normalize(vec3(x_.x*1.1,1.,x_.y*1.1));c=mix(c,mix(c,vec3(.105,.105,.108)*(.72+.6*g),.45)*mix(vec3(1.),k_,.9),f1);}
 else{q_=A/1.52;k_=fc(5.,q_);n_=fr3(5.,q_);vec2 x_=(n_.xy*2.-1.)*1.5;vec2 w_=vec2(.875,.485)*x_.x+vec2(-.485,.875)*x_.y;nf_=normalize(vec3(w_.x,1.,w_.y));vec3 kd=fc(4.,A/2.1);c*=mix(vec3(1.),pow(k_,vec3(1.35))*mix(vec3(1.),kd,.22),f1);}
 nfk_=f1;hbk*=1.-f1;pre_*=1.+(nf_.y-1.)*.6*f1;}}
 `;
