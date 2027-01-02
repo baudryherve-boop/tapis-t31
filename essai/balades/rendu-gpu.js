@@ -51,7 +51,7 @@ export function chaineGPU(rendu,R){const Q={lumiere:R.q_lum,reflets:R.q_ref,liss
     VP.av.value.copy(VP.pret?VP.ap.value:VP.ap.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));VP.ap.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);if(!VP.pret)VP.av.value.copy(VP.ap.value);VP.pret=true;
     const p=u.astre.value.copy(SOL).multiplyScalar(4000).add(camera.position).project(camera),b=Math.max(Math.abs(p.x),Math.abs(p.y)),e=camera.matrixWorld.elements,av=-SOL.x*e[8]-SOL.y*e[9]-SOL.z*e[10],f=AMB.solI<.5||AMB.nui>.8||av<=0?0:Math.max(0,1-Math.max(0,b-1)/.8);p.set(p.x*.5+.5,.5-p.y*.5,f*Math.min(1,AMB.solI/4)*(AMB.ha<25?.34:.20)*u.fh.value)};
   const f=(scene,camera,tps)=>{avant(scene,camera);u.tps.value=tps;pipe.render()};
-  f.preparer=async(scene,camera)=>{avant(scene,camera);try{await Promise.race([P.compileAsync(rendu),new Promise(r=>setTimeout(r,15000))])}catch(e){console.warn(e)}};f.regle=regle;f.fin=clore;f.fins=R=>{const h=Q.halo>0;u.nette.value=R.q_net/100;Q.halo=u.fh.value=R.q_halo/100;Q.rayons=Q.halo>0;if(h!==Q.halo>0&&sc0)pipe=(clore(),null)};return f}
+  f.preparer=async(scene,camera)=>{avant(scene,camera);try{await Promise.race([P.compileAsync(rendu),new Promise(r=>setTimeout(r,45000))])}catch(e){console.warn(e)}};f.regle=regle;f.fin=clore;f.fins=R=>{const h=Q.halo>0;u.nette.value=R.q_net/100;Q.halo=u.fh.value=R.q_halo/100;Q.rayons=Q.halo>0;if(h!==Q.halo>0&&sc0)pipe=(clore(),null)};return f}
 
 // très grand champ, version WebGPU : voir large.js
 export function chaineLargeGPU(rendu,lis=1){const u=reglages(),K=camerasCoupees(),B=new T.Vector2(),nf={value:new T.Vector2(.15,9000)};let R=[],X=[],pipe=null,cle='',vu=100,vues=null;accorder(u);
