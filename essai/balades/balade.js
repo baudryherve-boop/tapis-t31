@@ -37,11 +37,11 @@ const versAppli=m=>{if(TAPIS&&parent!==self)parent.postMessage({balade:TAPIS,...
 const garde_=(k,v)=>TAPIS&&v!==undefined?null:memo(k,v);
 const av_=p=>{$('barre').firstChild.style.width=p+'%';$('etat').textContent=`Chargement des rues… ${p} %`};
 // ---- réglages gardés d'une visite à l'autre ----
-const OPT={amb:'lieu',meteo:'clair',date:'',sais:'automne',dvoit:100,dpiet:100,auto2:0,vue:'yeux',fov:0,film:false,allure:'tranquille',a_perso:7,adapt:'effort',pas:40,ralenti:true,qual:'auto',...PRESETS.eq,ips:false,moteur:'auto',bat:false,survol:true,voix:true,fant:true,sons:true,vol:.6,mus:true,air:'lieu',vmus:25,faune:true,photo:true,photot:7,photod:150,seance:'aucune',jourv:'non',palier:-1,temps:0,but:0,plan:'tourne',zoom:600,op:75,g_mode:'pente',g_v:5.5,g_duree:120,g_pause:0,g_pas:'5'};try{Object.assign(OPT,JSON.parse(garde_('ny-reglages')||'{}'))}catch{}
+const OPT={amb:'lieu',meteo:'clair',date:'',sais:'automne',dvoit:100,dpiet:100,auto2:0,vue:'yeux',fov:0,film:false,allure:'tranquille',a_perso:7,adapt:'effort',pas:40,ralenti:true,qual:'auto',...PRESETS.eq,ips:false,moteur:'auto',pgpu:false,bat:false,survol:true,voix:true,fant:true,sons:true,vol:.6,mus:true,air:'lieu',vmus:25,faune:true,photo:true,photot:7,photod:150,seance:'aucune',jourv:'non',palier:-1,temps:0,but:0,plan:'tourne',zoom:600,op:75,g_mode:'pente',g_v:5.5,g_duree:120,g_pause:0,g_pas:'5'};try{Object.assign(OPT,JSON.parse(garde_('ny-reglages')||'{}'))}catch{}
 if(OPT.vue==='sol'||!VUES.some(v=>v[0]===OPT.vue))OPT.vue='yeux';if(!OPT.auto2){OPT.amb='lieu';OPT.auto2=1}
 const DEN_=FIN?.5:1;const garderOpt=()=>garde_('ny-reglages',JSON.stringify(OPT));const har=n=>(location.hash.match(new RegExp('[&#]'+n+'=(\\w+)'))||[])[1];if(TAPIS)Object.assign(OPT,{amb:har('amb')||'jour',sais:'ete',meteo:har('met')||'clair',jourv:har('jour')||'non',vue:har('vue')||'yeux',photo:har('photo')!=='0',photot:7,photod:150,mus:false,survol:false,voix:false,fant:false,but:0});
 // réglages reçus de Coach T31 (adresse, puis messages) : seulement ceux-ci, du même type que l'actuel et dans leurs bornes
-const PERMIS={amb:0,meteo:0,date:0,sais:0,jourv:0,dvoit:[0,200],dpiet:[0,200],faune:0,vue:0,fov:[0,200],qual:0,...BORNES,ips:0,palier:[-1,9],bat:0,pas:[0,100],ralenti:0,survol:0,photo:0,photot:[2,30],photod:[20,600],vol:[0,1],air:0,vmus:[0,100],plan:0,zoom:[100,4000]},
+const PERMIS={amb:0,meteo:0,date:0,sais:0,jourv:0,dvoit:[0,200],dpiet:[0,200],faune:0,vue:0,fov:[0,200],qual:0,...BORNES,ips:0,palier:[-1,9],pgpu:0,bat:0,pas:[0,100],ralenti:0,survol:0,photo:0,photot:[2,30],photod:[20,600],vol:[0,1],air:0,vmus:[0,100],plan:0,zoom:[100,4000]},
  prendre=q=>Object.keys(q||{}).filter(k=>{const v=q[k],b=PERMIS[k];if(b===undefined||typeof v!==typeof OPT[k]||v===OPT[k]||b&&!(v>=b[0]&&v<=b[1]))return false;OPT[k]=v;return true});
 if(TAPIS)try{prendre(JSON.parse(decodeURIComponent((location.hash.match(/&opt=([^&]+)/)||[])[1]||'%7B%7D')))}catch{}
 if(FIXE){const h=n=>(location.hash.match(new RegExp(n+'=(\\w+)'))||[])[1];Object.assign(OPT,{amb:h('amb')||'jour',meteo:h('met')||'clair',date:(h('t')||'').replace(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)$/,'$1-$2-$3T$4:$5'),dvoit:+(h('dv')||100),dpiet:+(h('dp')||100),sais:h('sais')||'automne',qual:h('q')||'max',...Object.fromEntries(CLES.filter(h).map(k=>[k,+h(k)])),vue:'yeux',survol:false,voix:false,sons:false,mus:false,fant:false})}
@@ -63,9 +63,10 @@ let mCiel=null,hemi=null;const ciel=()=>{const m=mCiel=programmeLibre({ciel:true
 float f5(vec2 p){float a=.5,s=0.;for(int i=0;i<6;i++){s+=a*gr(p);p=mat2(1.6,1.2,-1.2,1.6)*p+3.1;a*=.5;}return s;}
 void main(){vec3 d=normalize(P);float y=max(d.y,0.),mu=max(dot(d,sol),0.);vec3 h=br*1.05;vec3 c=mix(h,vec3(.085,.24,.60)*ct*vec3(ct.b,1.,1./max(.3,ct.b)*.8+.2),1.-exp(-y*3.4));c+=sc*(pow(mu,1400.)*30.+pow(mu,60.)*.5+pow(mu,7.)*.16)*(1.-nu);
 vec2 q=d.xz/(y+.10)*1.15;vec2 w=vec2(f5(q*.8+2.),f5(q*.8+7.));float n=f5(q+w*1.1),n2=f5(q+w*1.1+sol.xz*.16);float k=smoothstep(mix(.50,.18,clamp(cl-1.,0.,1.)),mix(.80,.5,clamp(cl-1.,0.,1.)),n)*smoothstep(.0,.16,y);float li=clamp(.62+(n-n2)*3.2,0.,1.35);vec3 cb=mix(vec3(.42,.47,.56)*ct,vec3(1.18,1.12,1.04)*mix(vec3(1.),sc,.55),li);if(cl>1.5)k=max(k,.8*smoothstep(0.,.1,y));if(cl>1.5)cb=br*(.75+.5*n);c=mix(c,cb+sc*pow(mu,10.)*.5*(1.-nu),k*(cl>1.5?.9:.86*cl)*(1.-nu*.6));if(nu>.9){vec2 s=d.xz/(d.y+.3)*170.;c+=step(.9965,hz(floor(s)))*smoothstep(.4,.1,length(fract(s)-.5))*.35*(1.-k);c+=vec3(.16,.10,.06)*exp(-y*5.);}if(ph>.5){float a=atan(d.x,-d.z)-atan(sol.x,-sol.z);vec2 u=vec2(.5+a/6.28318,1.-acos(clamp(max(d.y,.002),-1.,1.))/3.14159*1024./540.);vec3 t=texture2D(im,u).rgb;t=t*t*vec3(5.2,6.3,6.6);c=mix(br*1.15,t,smoothstep(-.01,.10,d.y));}gl_FragColor=vec4(c,1.);}`}),e=new T.Mesh(new T.SphereGeometry(100,40,24),m);e.frustumCulled=false;e.renderOrder=10;return e};
-// cliché de la rue pour les reflets, refait tous les 14 m
-const RC=new(GPU?T.CubeRenderTarget:T.WebGLCubeRenderTarget)(256,{type:T.HalfFloatType,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter}),CC=new T.CubeCamera(.5,6000,RC),VIDE=new T.CubeTexture(Array(6).fill(Object.assign(document.createElement('canvas'),{width:1,height:1})));VIDE.needsUpdate=true;let rx=1e9,rz=0;
-function reflets(){if(Math.hypot(o.x-rx,o.z-rz)<14)return;rx=o.x;rz=o.z;uVille.uEnvOn.value=0;uVille.uEnv.value=VIDE;suivreTextures();CC.position.set(o.x,o.y+3.2,o.z);CC.update(rendu,scene);uVille.uEnv.value=RC.texture;uVille.uEnvOn.value=1}
+// cliché de la rue pour les reflets, refait tous les 14 m : une face par image, dans le cliché que l'on ne montre pas
+const RCS=[0,1].map(()=>new(GPU?T.CubeRenderTarget:T.WebGLCubeRenderTarget)(256,{type:T.HalfFloatType,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter})),CCS=RCS.map(r=>new T.CubeCamera(.5,6000,r)),VIDE=new T.CubeTexture(Array(6).fill(Object.assign(document.createElement('canvas'),{width:1,height:1})));VIDE.needsUpdate=true;let rx=1e9,rz=0,rk=0,rf=6;
+function reflets(){if(rf>5){if(Math.hypot(o.x-rx,o.z-rz)<14)return;rx=o.x;rz=o.z;rk^=1;rf=0;const c=CCS[rk];if(c.coordinateSystem!==rendu.coordinateSystem){c.coordinateSystem=rendu.coordinateSystem;c.updateCoordinateSystem()}c.position.set(o.x,o.y+3.2,o.z);c.updateMatrixWorld()}
+ const R=RCS[rk],X=R.texture,m=GPU?'mipmapsAutoUpdate':'generateMipmaps',on=uVille.uEnvOn.value;uVille.uEnvOn.value=0;suivreTextures();do{X[m]=rf===5;rendu.setRenderTarget(R,rf);rendu.render(scene,CCS[rk].children[rf])}while(++rf<6&&FIXE);X[m]=true;rendu.setRenderTarget(null);uVille.uEnvOn.value=on;if(rf>5){uVille.uEnv.value=X;uVille.uEnvOn.value=1}}
 // trois niveaux de qualité ; en automatique, la page monte ou descend selon la fluidité mesurée
 const NIV=['eco','eq','max'];let niv=1,image=null,RAT=Math.min(devicePixelRatio||1,mobile?2:2.5),reduit=1;
 // Q : valeurs des curseurs en vigueur, celles du niveau ou celles de la personne
@@ -73,7 +74,7 @@ let Q=PRESETS.eq;const perso=()=>OPT.qual==='perso',ratioVoulu=()=>Math.max(.5,M
 function qualite(n){niv=n;Q=perso()?Object.fromEntries(CLES.map(k=>[k,+OPT[k]])):{...PRESETS[NIV[n]]};if(FIXE)for(const k of CLES)if(har(k))Q[k]=+har(k);if(!perso())for(const k of CLES)OPT[k]=Q[k];monterImage();ombres();DENS.veg=Q.q_veg/100;ratio=ratioVoulu();ARBRES?.()}
 // au-delà de 100°, une perspective étire les bords : une autre chaîne d'image réunit cinq vues
 let LARGE=false;const champLarge=()=>OPT.fov>100;
-function monterImage(){image?.fin();LARGE=champLarge();image=LARGE?GPU?chaineLargeGPU(rendu,Q.q_lis):chaineLarge(rendu,Q.q_lis?4:0):GPU?chaineGPU(rendu,SOBRE.v>1&&!perso()?{...Q,q_lum:0}:Q):chaine(rendu,!Q.q_lum,Q.q_lis?4:0);if(LARGE)image.champ(OPT.fov);if(Q.q_ref<2){uVille.uEnvOn.value=0;uVille.uEnv.value=VIDE}rx=1e9}
+function monterImage(){image?.fin();LARGE=champLarge();image=LARGE?GPU?chaineLargeGPU(rendu,Q.q_lis):chaineLarge(rendu,Q.q_lis?4:0):GPU?chaineGPU(rendu,SOBRE.v>1&&!perso()?{...Q,q_lum:0}:Q):chaine(rendu,!Q.q_lum,Q.q_lis?4:0);if(LARGE)image.champ(OPT.fov);if(Q.q_ref<2){uVille.uEnvOn.value=0;uVille.uEnv.value=VIDE}rx=1e9;rf=6}
 function ombres(){const[t_,r]=OMBRES[Q.q_omb],t=SOBRE.v?Math.min(2048,t_):t_,s=soleil.shadow;PREC.u.uPreP.value=r;if(s.mapSize.x===t&&s.camera.right===r)return;Object.assign(s.camera,{left:-r,right:r,top:r,bottom:-r});s.camera.updateProjectionMatrix();if(s.mapSize.x!==t){s.mapSize.setScalar(t);if(GPU)s.map?.setSize(t,t);else{s.map?.dispose();s.map=null}}RO=r;rendu.shadowMap.needsUpdate=true;if(GPU)s.needsUpdate=true}
 let ARBRES=null;
 
@@ -82,7 +83,7 @@ let essai=null;const PALIERS=[[2,1],[2,.8],[1,1],[1,.8],[0,.8]];
 function essayer(){essai={i:0,t:0,l:[]};dire("Réglage de l'image pour votre appareil, dix secondes au plus.",9500);palier(0)}
 function palier(i){[niv,reduit]=PALIERS[i];qualite(niv);cadrer()}
 function suivreEssai(reel){const e=essai;e.t+=reel;if(e.t>650&&reel<1200)e.l.push(reel);if(e.t<2000)return;const m=e.l.sort((a,b)=>a-b)[Math.floor(e.l.length*.7)]??99,ok=m<(OPT.bat?40:21);if(!ok&&e.i<PALIERS.length-1){e.i++;e.t=0;e.l=[];palier(e.i);return}
- essai=null;moy=20;tq=0;OPT.palier=e.i;garderOpt();dire(`Image réglée : qualité ${['légère','équilibrée','maximale'][niv]}, ${Math.min(60,Math.round(1000/m))} images par seconde. Vous pouvez la changer dans Réglages.`,7000);if(TAPIS)versAppli({essai:`Image réglée : qualité ${['légère','équilibrée','maximale'][niv]}, ${Math.min(60,Math.round(1000/m))} images par seconde.`,palier:OPT.palier})}
+ essai=null;moy=20;tq=0;OPT.palier=e.i;garderOpt();dire(`Image réglée : qualité ${['légère','équilibrée','maximale'][niv]}, ${Math.min(60,Math.round(1000/m))} images par seconde. Vous pouvez la changer dans Réglages.`,7000);if(TAPIS)versAppli({essai:`Image réglée : qualité ${['légère','équilibrée','maximale'][niv]}, ${Math.min(60,Math.round(1000/m))} images par seconde.`,palier:OPT.palier,gpu:GPU})}
 // ---- le trajet en cours ----
 let PA=29*D,nature_=null,scene=new T.Scene(),C={},LG=1,surP=()=>[0,0],altR=()=>0,DITS=[],LIEUX=[],RUES=[],PARCS=[],EAUX=[],suivre=[],nt=0,nEcr=0,pret=false,VB=4.2/3.6,vG=0,TF=[0];const kmh=()=>OPT.allure==='perso'?+OPT.a_perso:(ALLURES.find(a=>a[0]===OPT.allure)||ALLURES[1])[2];
 const air=(on=true)=>musique(on&&OPT.mus?OPT.air==='lieu'?airDuLieu(C.id):OPT.air:null,OPT.vmus/100);
@@ -156,7 +157,7 @@ $('vitesse').oninput=e=>{regler(e.target.value);garde_('ny-vitesse',vit)};
 let DORT=false;   // l'appli montre sa carte : la vue suit la marche (lieux, photos, voix, sons) sans rien dessiner
 const ORD={s:0,v:0,on:false,t:0};let FANT=null,PHOTOS=false,volFait=false;   // FANT : place du fantôme en mètres ; PHOTOS : l'appli montre elle-même les photos
 function suivreTapis(dt){if(FANT===null)ecart=null;else{gs=ecart===null||Math.abs(FANT-gs)>40?FANT:gs+(ORD.on?ORD.v*dt:0)+(FANT-gs)*Math.min(1,dt);ecart=gs-sG}if(vol&&ORD.on)arreterVol();const cible=Math.min(LG,ORD.s+(ORD.on?ORD.v*Math.min(3,(performance.now()-ORD.t)/1000):0)),e=cible-sG;if(Math.abs(e)>40){allerA(cible,false);guide=true;vit=0;return}
- const v=ORD.on?Math.max(0,ORD.v+e*.4):Math.abs(e)>.5?e*.8:0;guide=true;vG=v;vit=v/VB}
+ const v=ORD.on?Math.max(0,ORD.v*Math.max(0,Math.min(1,(4.5-(performance.now()-ORD.t)/1000)/1.5))+e*.4):Math.abs(e)>.5?e*.8:0;guide=true;vG=v;vit=v/VB}
 if(TAPIS)addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==parent||!e.data||e.data.tapis===undefined)return;const d=e.data;if(d.son!==undefined){OPT.sons=!!d.son;sons(OPT.sons,OPT.vol)}if(d.mus!==undefined){OPT.mus=!!d.mus;air()}
  if(d.opt){const K=prendre(d.opt);effets(K);if(K.includes('fov'))cadrer()}if(d.dort!==undefined){DORT=!!d.dort}if(d.photos!==undefined)PHOTOS=!!d.photos;if(d.fant!==undefined)FANT=Number.isFinite(d.fant)?Math.max(0,Math.min(1,d.fant))*LG:null;if(d.essai&&pret&&!vol&&!essai){OPT.qual='auto';essayer()}
  if(d.plan!==undefined){const p=d.plan,f=$('f_plan');f.classList.toggle('vu',!!p);if(p)['--pg','--ph','--pl','--pt','--pa'].forEach((n,i)=>f.style.setProperty(n,i<4?+p[i]+'px':+p[i]));tmi=0;mini()}
@@ -330,18 +331,22 @@ function fiche(p){$('ftitre').textContent=p.n;const L=DITS.map(d=>[Math.abs(d.s-
 
 // ---- image ----
 let ratio=RAT,ox=1e9,oz=0,horl=0;
-let plaf=1.25,tC=0,nC=0,sC=0,cran=0,lents=0,dF=null;const FLU=(()=>{try{return JSON.parse(memo('ny-fluide'))||{}}catch{return{}}})(),cF=()=>(C.nat?'n':'v')+(champLarge()?'l':'');
+let plaf=1.25,tC=0,nC=0,sC=0,cran=0,lents=0,dF=null,pics=[],ref=null,gel=0,mGel=0;const FLU=(()=>{try{return JSON.parse(memo('ny-fluide'))||{}}catch{return{}}})(),cF=()=>(C.nat?'n':'v')+(champLarge()?'l':'');
 // repart de ce qui a été trouvé la dernière fois, pour ce genre de lieu et ce genre de vue
-function reprendre(){const k=cF();if(dF===k)return;dF=k;const f=FLU[k]||{r:mobile?.8:1,c:0};reduit=Math.max(.42,Math.min(1,f.r*1.03));plaf=1.25;tC=nC=sC=0;alleger(f.c||0);cadrer()}
+function reprendre(){const k=cF();if(dF===k)return;dF=k;const f=FLU[k]||{r:mobile?.8:1,c:0};reduit=Math.max(.42,Math.min(1,f.r*1.03));plaf=1.25;tC=nC=sC=gel=0;ref=null;pics=[];alleger(f.c||0);cadrer()}
 const retenir=()=>{FLU[dF]={r:+reduit.toFixed(3),c:cran};memo('ny-fluide',JSON.stringify(FLU))};
 function alleger(n){if(n===cran)return;cran=SOBRE.v=n;uVille.uDet.value=n>1?0:1;ombres();if(!perso()&&!LARGE)monterImage();ARBRES?.()}
 // vise la définition la plus haute qui tient 33 images/s ; sous les six dixièmes, les formes et les ombres s'allègent d'abord
-function tenir(e,t){if(!pret||e>900){nC=sC=0;return}reprendre();if(!tC)tC=t+1500;if(t<tC)return;nC++;sC+=e;if(sC<1200||nC<8)return;const m=sC/nC*(OPT.bat?.72:1);nC=sC=0;   // écran limité à 30 images/s : seuils décalés d'autant
+// une image isolée de plus de 55 ms se voit, même si la moyenne est bonne : au-delà d'une en 8 s, la définition ne remonte plus
+function tenir(e,t){if(!pret||e>900){nC=sC=0;tC=t+1500;return}reprendre();if(!tC)tC=t+1500;if(t<tC)return;if(e>55)pics.push(t);nC++;sC+=e;if(sC<1200||nC<8)return;const m=sC/nC*(OPT.bat?.72:1);nC=sC=0;   // écran limité à 30 images/s : seuils décalés d'autant
+ while(pics.length&&t-pics[0]>8000)pics.shift();const calme_=pics.length<2;
+ // baisser n'a rien changé : la lenteur vient d'ailleurs (écran bridé, processeur). L'image d'avant revient, et reste une minute
+ if(m<=30.8)ref=null;else if(t<gel&&m<mGel*1.2)return;else if(!ref||t-ref.t>25000)ref={t,m,r:reduit,c:cran};else if(reduit<=ref.r*.75+.001&&cran>1&&m>ref.m*.94){gel=t+60000;mGel=m;reduit=ref.r;alleger(ref.c);cadrer();ref=null;tC=t+700;retenir();return}
  if(m>30.8){const b=cran>1?.42:.6;plaf=Math.max(.42,reduit*.97);if(cran<2&&(m>48||reduit<=b+.001))alleger(cran+1);if(reduit>b+.001){reduit=Math.max(b,reduit*Math.max(.6,Math.min(.95,Math.sqrt(28/m))));cadrer()}lents=t;tC=t+700;retenir()}
- else if(m<25&&reduit<plaf-.02){reduit=Math.min(plaf,1.25,reduit*Math.min(1.12,Math.sqrt(28/m)));cadrer();tC=t+900;retenir()}else if(m<25&&t-lents>30000){if(cran&&reduit>=.95&&m<21){alleger(cran-1);lents=t;retenir()}else plaf=Math.min(1.25,plaf+.03)}}
-function cadrer(){const w=innerWidth,h=innerHeight;ratio=ratioVoulu();rendu.setPixelRatio(ratio);rendu.setSize(w,h,false);cam.aspect=w/h;cam.fov=OPT.fov>=30?Math.min(100,OPT.fov):w<h?74:62;if(LARGE!==champLarge())monterImage();if(LARGE)image.champ(OPT.fov);   // champ vertical en degrés ; 0 : selon la forme de l'écran
+ else if(calme_&&m<25&&reduit<plaf-.02){reduit=Math.min(plaf,1.25,reduit*Math.min(1.12,Math.sqrt(28/m)));cadrer();tC=t+900;retenir()}else if(calme_&&m<25&&t-lents>30000){if(cran&&reduit>=.95&&m<21){alleger(cran-1);lents=t;retenir()}else plaf=Math.min(1.25,plaf+.03)}}
+function cadrer(){const w=innerWidth||1,h=innerHeight||1;RAT=Math.min(devicePixelRatio||1,mobile?2:2.5);ratio=ratioVoulu();rendu.setPixelRatio(ratio);rendu.setSize(w,h,false);cam.aspect=w/h;cam.fov=OPT.fov>=30?Math.min(100,OPT.fov):w<h?74:62;if(LARGE!==champLarge())monterImage();if(LARGE)image.champ(OPT.fov);   // champ vertical en degrés ; 0 : selon la forme de l'écran
  cam.updateProjectionMatrix();profil(true)}
-addEventListener('resize',cadrer);
+let rC=0;addEventListener('resize',()=>{if(innerWidth&&innerHeight&&!rC)rC=requestAnimationFrame(()=>{rC=0;cadrer()})});
 const V={x:0,y:0,z:0};
 function dessiner(dt=0){horl+=dt;temps.value=horl%2000;let cap=o.cap+dC,inc=o.inc+dI;V.x=o.x;V.y=o.y+1.68;V.z=o.z;
  if(vol){const u=doux(Math.min(1,vol.t/9)),s=vol.L*(1-u)*(1-u*.15),[x,z]=surP(s),h=u<.72?1:1-doux((u-.72)/.28),[ax,az]=surP(s+320),c0=u>.9?capP(0):Math.atan2(ax-x,-(az-z));vol.c=vol.c===undefined?c0:vol.c+ec(c0,vol.c)*Math.min(1,dt*1.6);cap=vol.c+ec(o.cap,vol.c)*(1-h);V.x=x*h+o.x*(1-h);V.z=z*h+o.z*(1-h);V.y=o.y+1.68+h*(75+55*Math.sin(Math.min(1,u*1.3)*1.57));V.y=Math.max(V.y,terrain(V.x,V.z)+45*h);inc=-.42*h+o.inc*(1-h)}
