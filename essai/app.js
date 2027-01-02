@@ -6,7 +6,7 @@ const ESSAI = true, KP = ESSAI ? 'coachT31essai.' : 'coachT31.';
 if (ESSAI) try { if (!localStorage.getItem(KP + 'copie')) { // premier lancement : copie des profils et réglages existants, sans rien modifier
   Object.keys(localStorage).filter(k => /^coachT31\.(users|v1)/.test(k)).forEach(k => localStorage.setItem(KP + k.slice(9), localStorage.getItem(k)));
   localStorage.setItem(KP + 'copie', '1'); } } catch(e) {}
-const VERSION = '2.0';
+const VERSION = '2.1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS = ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'];
@@ -536,19 +536,36 @@ function parseTreadmill(dv){
 }
 function setHr(v, src){ if (src !== 'tapis') BT.hrAt = Date.now(); BT.hr = v; BT.hrSrc = src; BT.lastHrAt = Date.now(); showHr(); }
 function showHr(){ const b = $('#cH'); if (b && (BT.hrDev || BT.hrSrc === 'tapis')) { b.textContent = BT.hr ? `♥ ${BT.hr}${BT.hrSrc === 'tapis' ? ' poignées' : ''}` : 'Cardio…'; b.classList.add('on'); } if (L.on && !L.running) drawLive(); }
-function cpWrite(bytes){
-  if (!BT.cp) return Promise.resolve(false);
-  btLog('envoi ' + (OPN[bytes[0]] || bytes[0]) + (bytes[0] === 2 ? ' ' + ((bytes[1] | bytes[2] << 8)/100) + ' km/h' : bytes[0] === 3 ? ' ' + (((bytes[1] | bytes[2] << 8) << 16 >> 16)/10) + ' %' : ''));
-  BT.q = BT.q.then(() => (BT.cp.writeValueWithResponse ? BT.cp.writeValueWithResponse(new Uint8Array(bytes)) : BT.cp.writeValue(new Uint8Array(bytes))).then(()=>true)).catch(e => { console.warn('FTMS', e); return false; });
-  return BT.q;
+/* ordres au tapis : ORD.n change à chaque pause, fin, arrêt ou déconnexion. Un ordre préparé avant ce changement ne part plus. */
+const ORD = {n:0, t:0};
+const coupeOrdres = () => { ORD.n++; clearTimeout(ORD.t); };
+const enMarche = () => { const n = ORD.n; return () => n === ORD.n && L.on && L.running && !L.done; };
+const pilote = () => !!(BT.cp && S.settings.autoCtl);
+/* envoie un ordre à son tour ; ok() est vérifié juste avant l'écriture. Rend true (accepté, ou tapis muet), false (refusé, périmé ou erreur) */
+function cpWrite(bytes, ok){
+  const cp = BT.cp; if (!cp) return Promise.resolve(false);
+  const r = BT.q.then(() => cpEnvoi(cp, bytes, ok)).catch(e => { console.warn('FTMS', e); btLog('envoi impossible : ' + (OPN[bytes[0]] || bytes[0])); return false; });
+  BT.q = r; return r;
 }
+async function cpEnvoi(cp, bytes, ok){
+  if (cp !== BT.cp || ok && !ok()) return false;
+  btLog('envoi ' + (OPN[bytes[0]] || bytes[0]) + (bytes[0] === 2 ? ' ' + ((bytes[1] | bytes[2] << 8)/100) + ' km/h' : bytes[0] === 3 ? ' ' + (((bytes[1] | bytes[2] << 8) << 16 >> 16)/10) + ' %' : ''));
+  let rep; const att = new Promise(f => rep = f); BT.att = {op:bytes[0], f:rep};
+  await (cp.writeValueWithResponse ? cp.writeValueWithResponse(new Uint8Array(bytes)) : cp.writeValue(new Uint8Array(bytes)));
+  if (!BT.repond) return true; // ce tapis n'a encore jamais répondu : inutile d'attendre
+  const x = await Promise.race([att, new Promise(f => setTimeout(f, 700, 0))]);
+  return x === 0 || x === 1;
+}
+/* valeur la plus proche que le tapis sait faire, d'après les plages qu'il annonce [mini, maxi, pas] */
+function dansPlage(v, p, pasMax){ if (!p || !(p[1] > p[0])) return v; const s = p[2] > 0 && p[2] <= pasMax ? p[2] : 0; if (s) v = Math.round((v - p[0])/s)*s + p[0]; return Math.round(Math.min(p[1], Math.max(p[0], v))*100)/100; }
+const plV = v => dansPlage(v, BT.range, .5), plI = i => dansPlage(i, BT.irange, 1);
 const ftms = {
-  control: () => cpWrite([0x00]),
-  start: () => cpWrite([0x07]),
+  control: ok => cpWrite([0x00], ok),
+  start: ok => cpWrite([0x07], ok),
   stop: () => cpWrite([0x08, 0x01]),
   pause: () => cpWrite([0x08, 0x02]),
-  speed: v => { const x = Math.round(v*100); return cpWrite([0x02, x & 255, x >> 8]); },
-  incline: i => { const x = Math.round(i*10) & 0xffff; return cpWrite([0x03, x & 255, x >> 8]); }
+  speed: (v, ok) => { const x = Math.round(plV(v)*100); return cpWrite([0x02, x & 255, x >> 8], ok); },
+  incline: (i, ok) => { const x = Math.round(plI(i)*10) & 0xffff; return cpWrite([0x03, x & 255, x >> 8], ok); }
 };
 /* journal Bluetooth (diagnostic visible dans Réglages) */
 const OPN = {0:'prise de contrôle', 2:'vitesse', 3:'pente', 7:'démarrage', 8:'arrêt/pause'};
@@ -570,27 +587,27 @@ async function connectTread(silentDev){
     const td = await svc.getCharacteristic(0x2acd);
     td.addEventListener('characteristicvaluechanged', e => parseTreadmill(e.target.value));
     await td.startNotifications();
-    BT.tread = dev; BT.cp = null; BT.ctl = false; BT.want = {}; BT.refused = {};
+    coupeOrdres(); BT.tread = dev; BT.cp = null; BT.ctl = false; BT.want = {}; BT.refused = {}; BT.repond = false; BT.q = Promise.resolve(); BT.range = BT.irange = null; BT.arret = 0;
     S.btTread = {name: dev.name || '', id: dev.id}; save();
     try {
       const cp = await svc.getCharacteristic(0x2ad9);
       cp.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; if (v.getUint8(0) !== 0x80) return;
-        const op = v.getUint8(1), r = v.getUint8(2); if (op === 0) BT.ctl = r === 1 ? true : BT.ctl;
+        const op = v.getUint8(1), r = v.getUint8(2); BT.repond = true; if (BT.att && BT.att.op === op) BT.att.f(r); if (op === 0) BT.ctl = r === 1;
         if (r !== 1 && (op === 2 || op === 3)) BT.refused[op] = r;
         if (r === 1 && (op === 2 || op === 3)) delete BT.refused[op];
         btLog(`réponse ${OPN[op] || op} : ${RES[r] || r}`); });
       await cp.startNotifications(); BT.cp = cp; await ftms.control();
     } catch(e) { BT.cp = null; btLog('pas de point de contrôle : lecture seule'); }
     try { const st = await svc.getCharacteristic(0x2ada); st.addEventListener('characteristicvaluechanged', e => { const v = e.target.value, o = v.getUint8(0);
-      const names = {1:'réinitialisé', 2:'arrêté/pause', 4:'démarré', 5:'vitesse cible changée', 6:'pente cible changée', 0x14:'arrêté par le tapis'}; btLog('état tapis : ' + (names[o] || ('code ' + o)) + (o === 5 && v.byteLength >= 3 ? ' → ' + (v.getUint16(1,true)/100) + ' km/h' : ''));
-      if (o === 4) { BT.started = Date.now(); BT.want = {}; } }); await st.startNotifications(); } catch(e) {}
-    try { const r = await (await svc.getCharacteristic(0x2ad4)).readValue(); BT.range = [r.getUint16(0,true)/100, r.getUint16(2,true)/100]; btLog(`plage vitesse ${BT.range[0]}–${BT.range[1]} km/h`); } catch(e) {}
-    try { const r = await (await svc.getCharacteristic(0x2ad5)).readValue(); BT.irange = [r.getInt16(0,true)/10, r.getInt16(2,true)/10]; btLog(`plage pente ${BT.irange[0]}–${BT.irange[1]} %`); } catch(e) {}
+      const names = {1:'réinitialisé', 2:'arrêté/pause', 3:'arrêté par la clé de sécurité', 4:'démarré', 5:'vitesse cible changée', 6:'pente cible changée'}; btLog('état tapis : ' + (names[o] || ('code ' + o)) + (o === 5 && v.byteLength >= 3 ? ' → ' + (v.getUint16(1,true)/100) + ' km/h' : ''));
+      if (o === 4) { BT.started = Date.now(); BT.arret = 0; BT.want = {}; } if (o === 1 || o === 2) BT.arret = Date.now(); if (o === 3) arretTapis('Arrêt de sécurité du tapis.'); }); await st.startNotifications(); } catch(e) {}
+    try { const r = await (await svc.getCharacteristic(0x2ad4)).readValue(); BT.range = [r.getUint16(0,true)/100, r.getUint16(2,true)/100, r.byteLength >= 6 ? r.getUint16(4,true)/100 : 0]; btLog(`plage vitesse ${BT.range[0]}–${BT.range[1]} km/h`); } catch(e) {}
+    try { const r = await (await svc.getCharacteristic(0x2ad5)).readValue(); BT.irange = [r.getInt16(0,true)/10, r.getInt16(2,true)/10, r.byteLength >= 6 ? r.getUint16(4,true)/10 : 0]; btLog(`plage pente ${BT.irange[0]}–${BT.irange[1]} %`); } catch(e) {}
     // cardio des poignées : service cardio standard du tapis, s'il existe
     try { const hs = await gatt.getPrimaryService(0x180d), hc = await hs.getCharacteristic(0x2a37);
       hc.addEventListener('characteristicvaluechanged', e => { const v = e.target.value, f = v.getUint8(0), h = f & 1 ? v.getUint16(1, true) : v.getUint8(1); if (h > 30 && Date.now() - BT.hrAt > 5000) setHr(h, 'tapis'); });
       await hc.startNotifications(); BT.treadHr = true; btLog('cardio des poignées disponible'); } catch(e) { BT.treadHr = false; }
-    dev.addEventListener('gattserverdisconnected', () => { BT.tread = null; BT.cp = null; BT.ctl = false; renderConn(); btLog('tapis déconnecté'); if (L.on) say('Tapis déconnecté. Passage en mode manuel.'); });
+    dev.addEventListener('gattserverdisconnected', () => { coupeOrdres(); BT.tread = null; BT.cp = null; BT.ctl = false; renderConn(); btLog('tapis déconnecté'); if (L.on) say('Tapis déconnecté. Passage en mode manuel : vitesse et distance sont estimées.'); });
     renderConn(); btLog('connecté à ' + (dev.name || 'tapis')); toast(BT.cp ? 'Tapis connecté : pilotage automatique possible' : 'Tapis connecté en lecture seule');
     if (L.on && L.running) applyStep();
   } catch(e) { if (e.name !== 'NotFoundError') { toast('Connexion impossible : ' + e.message); btLog('échec connexion : ' + e.message); } }
@@ -613,18 +630,33 @@ async function autoConnect(){
 }
 /* vérifie chaque seconde que le tapis a bien pris la consigne, sinon la renvoie (le tapis refuse souvent pendant son compte à rebours) */
 function reconcile(){
-  if (!BT.cp || !S.settings.autoCtl || !L.on || !L.running || !step()) return;
-  const now = Date.now(), fresh = BT.data.at && now - BT.data.at < 4000, W = BT.want = BT.want || {};
+  if (!pilote() || !L.on || !L.running || !step()) return;
+  const ok = enMarche(), now = Date.now(), fresh = BT.data.at && now - BT.data.at < 4000, W = BT.want = BT.want || {};
   const chk = (k, want, have, tol, send) => {
-    if (!W[k] || W[k].v !== want) { W[k] = {v:want, at:now, n:0}; return; }
-    if (!fresh || have == null || Math.abs(have - want) <= tol || W[k].n >= 5 || now - W[k].at < 3500) return;
+    if (!W[k] || W[k].v !== want) { W[k] = {v:want, at:now, n:0, bon:0}; return; }
+    if (!fresh || have == null) return;
+    if (Math.abs(have - want) <= tol) { if (now - BT.play > 12000) W[k].bon++; return; }
+    if (W[k].bon >= 4) { if (!W[k].main) { W[k].main = 1; btLog(`${k === 'v' ? 'vitesse' : 'pente'} changée au pupitre : ${have}`); toast(`${k === 'v' ? 'Vitesse' : 'Pente'} réglée au tapis : gardée jusqu'à la prochaine étape`); } return; }
+    const baisse = k === 'v' && have < want && (BT.arret || BT.bouge && have < .3 || have < (W[k].h ?? 0) - .05); W[k].h = have; if (baisse) return; // il ralentit ou s'arrête : surveilleArret() décide
+    if (W[k].n >= 5 || now - W[k].at < 3500) return;
     W[k].n++; W[k].at = now; btLog(`renvoi ${k === 'v' ? 'vitesse ' + want + ' km/h' : 'pente ' + want + ' %'} (le tapis est à ${have})`);
-    ftms.control().then(() => send(want));
+    ftms.control(ok).then(() => send(want, ok));
     if (W[k].n === 5) { btLog(`le tapis n'applique pas la ${k === 'v' ? 'vitesse' : 'pente'} demandée`); toast(`Le tapis ne prend pas la ${k === 'v' ? 'vitesse' : 'pente'} : réglez-la à la main`); }
   };
-  chk('v', tgtV(), BT.data.speed, .25, ftms.speed);
-  chk('i', tgtI(), BT.data.incline, .6, ftms.incline);
+  chk('v', plV(tgtV()), BT.data.speed, .25, ftms.speed);
+  chk('i', plI(tgtI()), BT.data.incline, .6, ftms.incline);
 }
+/* tapis arrêté au pupitre : la séance se met en pause, et rien ne repart sans « Reprendre ». Les premières secondes sont ignorées (compte à rebours du tapis, fin d'un ralentissement). */
+function surveilleArret(){
+  if (!pilote() || !L.running) return false;
+  const now = Date.now(), age = now - (BT.data.at || 0), v = BT.data.speed, depuis = now - BT.play;
+  if (age < 3000 && v > .5 && depuis > 8000) BT.bouge = true;
+  if (BT.arret && now - BT.arret > 15000) BT.arret = 0;
+  const nul = age < 3000 && v != null && v < .3; BT.nuls = nul && BT.bouge ? BT.nuls + 1 : 0;
+  if (!(BT.nuls >= 3 || BT.arret - BT.play > 3000 && now - BT.arret > 1500 && (nul || age >= 3000))) return false;
+  arretTapis('Tapis arrêté. Séance en pause.'); return true;
+}
+function arretTapis(t){ btLog(t); coupeOrdres(); BT.arret = 0; if (L.on && L.running) pause(t); }
 async function connectHr(){
   if (!hasBT()) return modal(btHelp());
   try {
@@ -670,11 +702,12 @@ function startFromPlan(pd){ newLive(genSession(pd), pd.date); }
 function newLive(sess, planDate){
   if (!sess.gpx && S.decor && WALKS) { const w = WALKS.find(x => x.walk === S.decor); // séance au temps : la balade sert de décor, vitesses et pentes de la séance inchangées
     if (w) sess = {...sess, decor:{walk:w.walk, name:w.name, km:w.km, from:((S.walks || {})[w.walk] || {}).at || 0}}; }
-  Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, saut:0, kcal:0, hrs:[], hrLine:[], track:[], ann10:0, lastBeep:null, elev:0, gT0:null, gtrack:[], gLastKm:0, d0:null, locked:false, outHi:0, outLo:0, testHrs:[], offV:0, offI:0, manualV:null, manualI:null, decV:0, alertAt:0, outAt:0, workV:[], startedAt:new Date().toISOString()});
+  Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, distEst:0, saut:0, kcal:0, hrs:[], hrLine:[], track:[], ann10:0, lastBeep:null, elev:0, gT0:null, gtrack:[], gLastKm:0, d0:null, locked:false, outHi:0, outLo:0, testHrs:[], offV:0, offI:0, manualV:null, manualI:null, decV:0, alertAt:0, outAt:0, workV:[], startedAt:new Date().toISOString()});
   PE.neuve(); location.hash = 'live'; if (location.hash === '#live') RENDER.live();
 }
 function loadLive(){ try { return JSON.parse(localStorage.getItem(LIVEKEY)); } catch(e) { return null; } }
-function saveLive(){ try { localStorage.setItem(LIVEKEY, JSON.stringify({...L, running:false})); } catch(e) {} }
+function saveLive(){ try { localStorage.setItem(LIVEKEY, JSON.stringify({...L, running:false})); saveLive.ko = 0; }
+  catch(e) { if (!saveLive.ko || Date.now() - saveLive.ko > 120000) { saveLive.ko = Date.now(); toast('Mémoire pleine : la séance en cours n\'est plus sauvegardée. Ne fermez pas l\'appli avant de l\'avoir enregistrée.'); } } }
 function leaveLive(){ LMAP = null; fermeCarte(); if (!L.on) radioStop(); const f = $('#gmap iframe'); if (f) f.remove(); }
 function clearLive(){ try { localStorage.removeItem(LIVEKEY); } catch(e) {} }
 function resumeLive(x){ Object.assign(L, x, {on:true, running:false}); location.hash = 'live'; RENDER.live(); }
@@ -684,7 +717,8 @@ const bornV = v => Math.min(S.profile.vmax, L.sess.gpx && L.sess.gpx.walk ? WALK
 const vPrev = x => L.sess.gpx && !x.fin ? bornV(x.v + (L.decV || 0)) : x.v;
 const tgtV = () => bornV(L.manualV ?? vPrev(step()));
 const tgtI = () => Math.min(S.profile.imax, Math.max(0, (L.manualI ?? step().i)));
-function curV(){ if (BT.tread && BT.data.speed != null && Date.now() - BT.data.at < 5000) return BT.data.speed; return L.running ? tgtV() : 0; }
+const mesuree = () => !!BT.tread && BT.data.speed != null && Date.now() - BT.data.at < 5000;
+function curV(){ if (mesuree()) return BT.data.speed; return L.running ? tgtV() : 0; }
 function curI(){ if (BT.tread && BT.data.incline != null && Date.now() - BT.data.at < 5000) return BT.data.incline; return tgtI(); }
 function curHr(){ return BT.lastHrAt && Date.now() - BT.lastHrAt < 10000 ? BT.hr : 0; }
 let wake = null;
@@ -692,56 +726,73 @@ async function keepAwake(on){ try { if (on && navigator.wakeLock && !wake) { wak
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && L.running) keepAwake(true); });
 
 async function applyStep(){
-  const s = step(); if (!s) return;
-  if (BT.cp && S.settings.autoCtl){ await ftms.control(); await ftms.speed(tgtV()); await ftms.incline(tgtI()); }
+  const ok = enMarche(); if (!step() || !pilote() || !ok()) return; // en pause, rien ne part : la reprise enverra les valeurs du moment
+  await ftms.control(ok); if (ok()) await ftms.speed(tgtV(), ok); if (ok()) await ftms.incline(tgtI(), ok);
 }
 function announce(){
   const s = step(); if (!s) return;
   beep(1046, 200, 2);
-  const auto = BT.cp && S.settings.autoCtl;
-  say(`${s.label}${s.endKm != null ? '' : '. ' + dureeDite(s.d)}. ${auto ? 'Le tapis passe' : 'Réglez'} à ${sayNum(vPrev(s))} kilomètres heure, pente ${s.i} pour cent.`);
+  const auto = pilote();
+  say(`${s.label}${s.endKm != null ? '' : '. ' + dureeDite(s.d)}. ${!L.running ? 'À la reprise,' : auto ? 'Le tapis passe' : 'Réglez'} à ${sayNum(vPrev(s))} kilomètres heure, pente ${s.i} pour cent.`);
 }
 let tick = null;
-function startTimer(){ clearInterval(tick); onTick.t = 0; tick = setInterval(onTick, 1000); }
+function startTimer(){ clearInterval(tick); onTick.t = performance.now(); onTick.r = 0; tick = setInterval(onTick, 1000); }
 setInterval(() => { if (L.on && !L.running && !L.done && $('#lnow')) drawLive(); }, 1000); // avant le départ et en pause : vitesse, heure d'arrivée et pastilles restent justes
+let depart = false; // un départ est en cours : un deuxième appui ne fait rien
 async function play(){
-  if (!L.on || L.done) return;
-  if (!BT.tread && S.btTread && hasBT() && S.settings.autoCtl && !L.askedConn) { L.askedConn = true; await connectTread(); }
+  if (!L.on || L.done || L.running || depart) return;
+  depart = true; try { await partir(); } finally { depart = false; }
+}
+async function partir(){
+  if (!BT.tread && S.btTread && hasBT() && S.settings.autoCtl && !L.askedConn) { L.askedConn = true; await connectTread(); if (!L.on || L.done) return; }
   AC = AC || (window.AudioContext ? new AudioContext() : null); try { AC && AC.resume(); } catch(e) {}
-  L.running = true; keepAwake(true);
-  if (BT.cp && S.settings.autoCtl){ await ftms.control(); await ftms.start(); BT.want = {}; setTimeout(applyStep, 4000); }
+  coupeOrdres(); L.running = true; keepAwake(true); const ok = enMarche();
+  BT.play = Date.now(); BT.bouge = false; BT.nuls = BT.arret = 0; BT.refused = {};
+  if (pilote()){ await ftms.control(ok); await ftms.start(ok); if (!ok()) return; BT.want = {}; ORD.t = setTimeout(applyStep, 4000); }
   if (L.elapsed === 0) { say(`C'est parti : ${L.sess.title}, ${Math.round(L.sess.total/60)} minutes.`); }
   announce(); applyStep(); startTimer(); if (S.settings.autoLock && !L.locked) setLock(true); drawLive();
 }
-async function pause(){
-  L.running = false; clearInterval(tick); keepAwake(false); saveLive();
-  if (BT.cp && S.settings.autoCtl) await ftms.pause();
-  garderPos(); say('Pause.'); drawLive();
+async function pause(t){ // t : texte à dire quand c'est le tapis qui s'est arrêté ; il n'y a alors rien à lui envoyer
+  coupeOrdres(); L.running = false; clearInterval(tick); keepAwake(false); saveLive(); drawLive();
+  garderPos(); say(t || 'Pause.'); if (t) toast(t + ' Touchez « Reprendre » pour repartir.'); else await arreter(ftms.pause);
+}
+/* demande l'arrêt au tapis ; un refus est retenté une fois, puis signalé */
+async function arreter(f){
+  if (!pilote()) return; const n = ORD.n; if (await f() || n !== ORD.n) return;
+  const encore = () => n === ORD.n; await ftms.control(encore); if (!encore() || await f() || !encore()) return;
+  if (mesuree() && BT.data.speed < .3) return;
+  toast('Le tapis n\'a pas confirmé l\'arrêt : arrêtez-le à la main.'); say('Attention. Arrêtez le tapis à la main.');
 }
 /* étape passée à la main : la balade avance jusqu'au début de la suivante. L.saut = kilomètres du trajet passés sans les marcher ; L.dist reste la distance vraiment faite */
 function passeEtape(){
   const s = step(); if (!s || !L.sess.gpx && !L.sess.decor) return;
   if (s.endKm != null) L.saut = (L.saut || 0) + Math.max(0, s.endKm - gd()); else if (L.sess.gpx) L.sess.gpx.warmKm = L.dist; else L.saut = (L.saut || 0) + Math.max(0, stepRem())*tgtV()/3600;
 }
-function nextStep(skip){
+function nextStep(skip, trop = 0){ // trop : secondes déjà passées sur l'étape suivante, après un blocage de l'appareil
   if (skip) passeEtape();
-  L.idx++; L.stepT = 0; L.manualV = L.manualI = null; L.ann10 = 0; L.lastBeep = null;
+  L.idx++; for (let x; trop > 0 && (x = L.sess.steps[L.idx]) && x.endKm == null && trop >= x.d; L.idx++) trop -= x.d;
+  L.stepT = step() && step().endKm == null ? trop : 0; L.manualV = L.manualI = null; L.ann10 = 0; L.lastBeep = null;
   if (L.idx >= L.sess.steps.length) return finish();
   announce(); applyStep(); drawLive(true); if (skip) { if (!L.running) follow(true); garderPos(); saveLive(); }
 }
 function onTick(){
   if (!L.running) return;
-  const s = step(), v = curV(), i = curI(), hr = curHr(), kg = curWeight();
-  L.elapsed++; L.stepT++;
+  // tout suit l'horloge de l'appareil : si l'appli se fige quelques secondes, temps, distance, dénivelé et calories avancent ensemble. Au-delà de 2 minutes, l'appareil était en veille : on ne compte rien
+  const now = performance.now(); let dt = Math.max(0, (now - onTick.t)/1000); onTick.t = now;
+  if (dt > 120) { toast(`Appli en veille ${Math.round(dt/60)} min : ce temps n'est pas compté`); dt = 1; }
+  onTick.r += dt; const n = Math.max(0, Math.round(onTick.r)); onTick.r -= n; if (surveilleArret()) return;
+  const s = step(), v = curV(), i = curI(), hr = curHr(), kg = curWeight(), t0 = L.elapsed, s0 = L.stepT, tous = k => Math.floor(L.elapsed/k) > Math.floor(t0/k);
+  L.elapsed += n; L.stepT += n;
   // la distance vient de la vitesse mesurée : le compteur du tapis avance par à-coups et repart de zéro après un arrêt, ce qui figeait la balade
-  const now = performance.now(); L.dist += v*Math.min(5, Math.max(.2, (now - (onTick.t || now - 1000))/1000))/3600; onTick.t = now;
-  L.kcal += kcalMin(v, i, kg)/60; L.elev = (L.elev||0) + v/3.6*Math.max(0,i)/100;
-  if (L.sess.gpx) ghostTick();
+  L.dist += v*dt/3600; if (!mesuree()) L.distEst = (L.distEst || 0) + v*dt/3600;
+  L.kcal += kcalMin(v, i, kg)*dt/60; L.elev = (L.elev||0) + v/3.6*Math.max(0,i)/100*dt;
+  if (!n) return;
+  if (L.sess.gpx) ghostTick(t0);
   if (wk()) anecdote();
   if (hr) { L.hrs.push(hr); if (s.test && L.stepT > s.d - 300) L.testHrs.push(hr); }
   if (s.work) L.workV.push(v);
-  if (L.elapsed % 5 === 0) L.track.push([L.elapsed, r1(v), r1(i), hr||0]);
-  if (L.elapsed % 15 === 0) saveLive();
+  if (tous(5)) L.track.push([L.elapsed, r1(v), r1(i), hr||0]);
+  if (tous(15)) saveLive();
   reconcile();
   // alertes zone cardio
   if (hr && L.stepT > 90){
@@ -751,13 +802,13 @@ function onTick(){
     if (s.z >= 2 && hr < zr[0] - 8) { L.outLo = (L.outLo||0) + 1; if (L.outLo > 60 && Date.now() - L.alertAt > 180000){ L.alertAt = Date.now(); beep(660, 150, 1); say('Vous êtes sous la zone visée, vous pouvez accélérer légèrement.'); } }
     else L.outLo = 0;
   }
-  if (hr && L.elapsed % 2 === 0) (L.hrLine = L.hrLine || []).push([L.elapsed, hr]);
+  if (hr && tous(2)) (L.hrLine = L.hrLine || []).push([L.elapsed, hr]);
   if (s.endKm == null && L.sess.gpx && L.idx === 0) L.sess.gpx.warmKm = L.dist; // distance faite pendant l'échauffement
   const rem = stepRem();
   if (rem <= 10 && !L.ann10 && L.sess.steps[L.idx+1] && L.stepT > 5) { L.ann10 = 1; const n = L.sess.steps[L.idx+1]; say(`Dans 10 secondes : ${n.label}, ${sayNum(vPrev(n))} kilomètres heure.`); }
   if (rem <= 3 && rem > 0 && rem !== L.lastBeep) { L.lastBeep = rem; beep(rem === 1 ? 990 : 660, 120); }
-  if (rem <= 0) return nextStep();
-  if (s.endKm == null && s.d >= 240 && L.stepT === Math.floor(s.d/2)) say(`Mi-étape. ${hr ? 'Cardio ' + hr + '.' : ''}`);
+  if (rem <= 0) return nextStep(false, s.endKm == null ? Math.round(L.stepT - s.d) : 0);
+  if (s.endKm == null && s.d >= 240 && s0 < Math.floor(s.d/2) && L.stepT >= Math.floor(s.d/2)) say(`Mi-étape. ${hr ? 'Cardio ' + hr + '.' : ''}`);
   drawLive();
 }
 function adjust(dv, di){
@@ -765,13 +816,12 @@ function adjust(dv, di){
   if (dv) { const a = tgtV(), b = bornV(a + dv);
     if (L.sess.gpx && !step().fin) { L.decV = r1((L.decV || 0) + b - a); if (L.manualV != null) L.manualV = b; } else L.manualV = b; }
   if (di) L.manualI = Math.min(S.profile.imax, Math.max(0, (L.manualI ?? step().i) + di));
-  if (BT.cp && S.settings.autoCtl){ if (dv) ftms.speed(tgtV()); if (di) ftms.incline(tgtI()); }
+  if (pilote() && L.running){ const ok = enMarche(); if (dv) ftms.speed(tgtV(), ok); if (di) ftms.incline(tgtI(), ok); } // en pause : gardé pour la reprise
   drawLive();
 }
 async function finish(){
   if (VC.on) voiceStop(); setLock(false);
-  L.running = false; L.done = true; clearInterval(tick); keepAwake(false);
-  if (BT.cp && S.settings.autoCtl) await ftms.stop();
+  coupeOrdres(); L.running = false; L.done = true; clearInterval(tick); keepAwake(false); arreter(ftms.stop);
   beep(880, 250, 3); say(`Séance terminée. Bravo ! ${r1(L.dist)} kilomètres et ${Math.round(L.kcal)} kilocalories.`);
   if (L.sess.decor) { S.walks = S.walks || {}; const w = S.walks[L.sess.decor.walk] = S.walks[L.sess.decor.walk] || {}; w.at = r1x(walkKm()); save(); } garderPos(); radioStop();
   saveLive(); feedback();
@@ -801,6 +851,7 @@ function recordLive(rpe, avgHr, note){
     avgSpeed: L.elapsed ? r1(L.dist/(L.elapsed/3600)) : 0, workSpeed: L.workV.length ? r1(L.workV.reduce((a,b)=>a+b,0)/L.workV.length) : null,
     plannedWork: (() => { const w = L.sess.steps.filter(s=>s.work); return w.length ? r1(w.reduce((a,s)=>a+s.v*s.d,0)/w.reduce((a,s)=>a+s.d,0)) : null; })(),
     workZone: (L.sess.steps.find(s=>s.work)||{}).z || 2, plannedDur: L.sess.total, rpe, note, testHr, source:'live', track:L.track, elev:Math.round(L.elev||0)};
+  if (L.distEst > .05) sess.distEst = Math.round(L.distEst*100)/100; // kilomètres estimés, sans mesure du tapis
   const gh = ghostSave(); if (gh) { sess.gpxTime = gh.time; sess.ghostBeat = gh.beat; }
   S.sessions.push(sess); adapt(sess); save(); clearLive(); L.on = false; closeModal();
   toast(gh && gh.beat ? 'Record battu sur ce parcours !' : 'Séance enregistrée'); checkBadges(); location.hash = 'progres';
@@ -898,7 +949,7 @@ RENDER.live = () => {
   $('#lskip').onclick = () => nextStep(true);
   $('#lmic').onclick = () => VC.on ? voiceStop() : voiceStart(); renderMic();
   $('#lsteplist').onclick = () => { showSteps(L.sess); $('#sheet').insertAdjacentHTML('beforeend', '<div class="row" style="margin-top:12px"><button id="vh2">Commandes vocales</button></div>'); $('#vh2').onclick = voiceHelp; };
-  $('#lstop').onclick = () => { if (L.elapsed < 60) { L.on = false; radioStop(); clearLive(); clearInterval(tick); location.hash = 'today'; return; } finish(); };
+  $('#lstop').onclick = () => { if (L.elapsed < 60) { const m = L.running; coupeOrdres(); L.running = L.on = false; keepAwake(false); if (m) arreter(ftms.stop); radioStop(); clearLive(); clearInterval(tick); location.hash = 'today'; return; } finish(); };
   if (!plein){ $('#lm30').onclick = () => shiftStep(-30); $('#lp30').onclick = () => shiftStep(30); }
   $('#v-live').querySelector('.adj').onclick = e => { const b = e.target.closest('button'); if (!b) return; const a = b.dataset.a; adjust(a==='v+'?.5:a==='v-'?-.5:0, a==='i+'?1:a==='i-'?-1:0); };
   fermeCarte(); LMAP = null;
@@ -1016,8 +1067,8 @@ function drawLive(full){
   $('#rrem').textContent = s.endKm != null ? kmf(Math.max(0, s.endKm - gd())) : fh(stepRem());
   $('#rtot').textContent = fh(totalRem());
   $('#lnow').style.borderColor = ZC[s.z];
-  $('#mv').textContent = r1(curV()).toFixed(1); $('#mvt').textContent = `cible ${tgtV()} km/h${L.manualV != null ? ' (ajustée)' : L.decV && L.sess.gpx && !s.fin ? ` (${L.decV > 0 ? '+' : '−'} ${String(Math.abs(L.decV)).replace('.', ',')})` : ''}`;
-  const ci = curI(); $('#mi').textContent = Math.round(ci); $('#mit').textContent = `cible ${tgtI()} %`;
+  $('#mv').textContent = r1(curV()).toFixed(1); $('#mvt').textContent = `${BT.refused && BT.refused[2] && pilote() ? 'refusée par le tapis · ' : L.running && !mesuree() ? 'estimée · ' : ''}cible ${tgtV()} km/h${L.manualV != null ? ' (ajustée)' : L.decV && L.sess.gpx && !s.fin ? ` (${L.decV > 0 ? '+' : '−'} ${String(Math.abs(L.decV)).replace('.', ',')})` : ''}`;
+  const ci = curI(); $('#mi').textContent = Math.round(ci); $('#mit').textContent = `${BT.refused && BT.refused[3] && pilote() ? 'refusée par le tapis · ' : ''}cible ${tgtI()} %`;
   $('#sdeck').setAttribute('transform', `rotate(${-Math.atan(ci/100)*180/Math.PI*2.2} 12 62)`);
   $('#mh').textContent = hr || '–'; $('#mh').style.color = z ? ZC[z] : '';
   $('#mht').textContent = `zone visée ${zr[0]}–${zr[1]}`;
@@ -1411,7 +1462,7 @@ const WS = () => { const o = WS0(); if (!o.v18) { o.v18 = 1; o.amb = 'jour'; o.m
 const WS0 = () => S.settings.balade && 'anfreq' in S.settings.balade ? S.settings.balade : (S.settings.balade = Object.assign({amb:'soir', met:'clair', date:'', jourv:'non', sais:'printemps', dvoit:60, dpiet:120, faune:true, qual:'max', fov:0, ips:false, palier:-1, bat:false, v:4.2, adapt:'effort', pas:40, survol:true, voix:true, fant:true, photot:7, photod:150, but:0, vol:.5, air:'lieu', vmus:25, plan:'tourne', pfond:'carte', zoom:2000,
   meteo:false, bruit:true, mus:true, radio:'', rvol:60, photo:true, vue:'yeux', an:true, anth:'tout', anfreq:3, anvoix:true}, S.settings.balade || {}, {ralenti:false})); // 1.5 : la vue reste dans l'axe du coureur, sauf si « Regarder les monuments » est coché ensuite
 // ce que la vue 3D reçoit : mêmes noms que ses propres réglages
-const vueOpt = () => { const o = WS(), r = {}; for (const k of ['amb','date','jourv','sais','dvoit','dpiet','faune','vue','fov','qual','ips','palier','bat','pas','ralenti','photo','photot','photod','vol','air','vmus','plan','zoom']) r[k] = o[k]; if (o.qual === 'perso') for (const k in o) if (k.startsWith('q_')) r[k] = o[k]; r.meteo = o.amb === 'lieu' && o.meteo ? LMAP && LMAP.met || 'clair' : o.met; return r; };
+const vueOpt = () => { const o = WS(), r = {}; for (const k of ['amb','date','jourv','sais','dvoit','dpiet','faune','vue','fov','qual','ips','palier','pgpu','bat','pas','ralenti','photo','photot','photod','vol','air','vmus','plan','zoom']) r[k] = o[k]; if (o.qual === 'perso') for (const k in o) if (k.startsWith('q_')) r[k] = o[k]; r.meteo = o.amb === 'lieu' && o.meteo ? LMAP && LMAP.met || 'clair' : o.met; return r; };
 const vuePoste = m => { if (!LMAP || !LMAP.walk || !LMAP.ready || !LMAP.f || !LMAP.f.contentWindow) return false; LMAP.f.contentWindow.postMessage({tapis:null, ...m}, location.origin); return true; };
 // météo réelle du lieu (Open-Meteo, sans compte) ; sans réponse en 3 s, temps dégagé
 async function meteoLieu(w){
@@ -1474,7 +1525,7 @@ addEventListener('message', e => {
   const d = e.data; if (e.origin !== location.origin || !d || !d.balade || !LMAP || !LMAP.walk || e.source !== LMAP.f.contentWindow) return;
   if (d.pret) { LMAP.ready = true; LMAP.son = LMAP.mus = null; if ($('#pez')) { vuePoste({opt:vueOpt()}); PE.pret(d); if (enCarte()) vuePoste({dort:1}); } walkSend(walkKm()); }
   if ($('#pez')) { if (d.photo) PE.photo(d.photo); if (d.place) PE.place(d.place); }
-  if (d.essai) { const o = WS(); o.qual = 'auto'; o.palier = d.palier; save(); toast(d.essai); }
+  if (d.essai) { const o = WS(); o.qual = 'auto'; o.palier = d.palier; o.pgpu = !!d.gpu; save(); toast(d.essai); }
   if (d.lieu != null && L.running) { S.walks = S.walks || {}; const w = S.walks[LMAP.walk] = S.walks[LMAP.walk] || {}, l = w.lieux = w.lieux || []; if (!l.includes(d.lieu)) { l.push(d.lieu); save(); } }
   if (d.echec) walkFallback();
   if (d.texte && L.running) { if (WS().voix) say(d.texte); gtxt(d.texte); }
@@ -1527,10 +1578,10 @@ function ghostInfo(){
   const gk = Math.min(g.km, interp(r.best.track, t, 0, 1) ?? g.km), tg = interp(r.best.track, km, 1, 0);
   return {km: gk, gapM: Math.round((km - gk)*1000), gapS: tg != null ? Math.round(tg - t) : null};
 }
-function ghostTick(){
+function ghostTick(t0){
   const g = L.sess.gpx; if (!g || !step() || step().endKm == null) return;
   if (L.gT0 == null) L.gT0 = L.elapsed;
-  if (L.elapsed % 5 === 0) (L.gtrack = L.gtrack || []).push([L.elapsed - L.gT0, Math.round(gpxKm()*1000)/1000]);
+  if (Math.floor(L.elapsed/5) > Math.floor(t0/5)) (L.gtrack = L.gtrack || []).push([L.elapsed - L.gT0, Math.round(gpxKm()*1000)/1000]);
   const gi = ghostInfo(), kmi = Math.floor(gpxKm());
   if (gi && kmi > (L.gLastKm || 0)) { L.gLastKm = kmi; const s = gi.gapS;
     if (s != null) say(`${kmi} kilomètre${kmi>1?'s':''}. ${s >= 0 ? s + ' secondes d\'avance' : -s + ' secondes de retard'} sur votre fantôme.`); }
@@ -1706,13 +1757,17 @@ function noterSauvegarde(){ // la date de sauvegarde vaut pour toutes les person
 /* restaure un fichier : toutes les personnes (nouveau format), ou la personne active seulement (ancien format) */
 function restaurer(d){
   if (d && d.coachT31 === 2 && d.users && Array.isArray(d.users.list) && d.etats) {
-    const l = d.users.list.filter(u => u && u.id && d.etats[u.id] && d.etats[u.id].profile && Array.isArray(d.etats[u.id].sessions)); if (!l.length) throw 0;
-    modal(`<h2 style="margin-top:0">Restaurer cette sauvegarde ?</h2><p>Elle date du ${new Date(d.date).toLocaleDateString('fr-FR', {day:'numeric', month:'long', year:'numeric'})} et contient :</p><ul>${l.map(u => `<li><b>${esc(u.name)}</b>, ${d.etats[u.id].sessions.length} séance${d.etats[u.id].sessions.length > 1 ? 's' : ''}</li>`).join('')}</ul><p>Les données de ces personnes sur cet appareil seront remplacées. Les autres personnes ne changent pas.</p><div class="row"><button class="primary" id="rok">Restaurer</button><button class="ghost" data-close>Annuler</button></div>`);
+    const l = d.users.list.filter(u => u && u.id && d.etats[u.id] && d.etats[u.id].profile && Array.isArray(d.etats[u.id].sessions) && d.etats[u.id].sessions.every(s => s && s.date)); if (!l.length) throw 0;
+    const rates = d.users.list.filter(u => !l.includes(u)).map(u => esc(u && u.name || 'sans nom'));
+    modal(`<h2 style="margin-top:0">Restaurer cette sauvegarde ?</h2><p>Elle date du ${new Date(d.date).toLocaleDateString('fr-FR', {day:'numeric', month:'long', year:'numeric'})} et contient :</p><ul>${l.map(u => `<li><b>${esc(u.name)}</b>, ${d.etats[u.id].sessions.length} séance${d.etats[u.id].sessions.length > 1 ? 's' : ''}</li>`).join('')}</ul><p>Les données de ces personnes sur cet appareil seront remplacées. Les autres personnes ne changent pas.</p>${rates.length ? `<p><b>Données illisibles dans ce fichier, non restaurées : ${rates.join(', ')}.</b></p>` : ''}<div class="row"><button class="primary" id="rok">Restaurer</button><button class="ghost" data-close>Annuler</button></div>`);
     $('#rok').onclick = () => {
       if (L.on && L.elapsed > 0) return toast('Terminez d\'abord la séance en cours');
-      try { l.forEach(u => localStorage.setItem(ukey(u.id), JSON.stringify(d.etats[u.id]))); } catch(e) { return toast('Mémoire de l\'appareil pleine : restauration incomplète'); }
-      const ids = l.map(u => u.id); USERS.list = [...USERS.list.filter(u => !ids.includes(u.id)), ...l].sort((a, b) => (a.id === 'u1' ? -1 : b.id === 'u1' ? 1 : 0)); USERS.deleted = (USERS.deleted || []).filter(id => !ids.includes(id));
-      saveUsers(); S = load(); L.on = false; closeModal(); renderWho(); RENDER.reglages(); toast('Données restaurées'); };
+      // tout ou rien : au premier échec, chaque donnée d'avant est remise
+      save(); const ids = l.map(u => u.id), cles = [...ids.map(ukey), KP + 'users'], avant = cles.map(k => localStorage.getItem(k)), anciens = {...USERS};
+      try { l.forEach(u => localStorage.setItem(ukey(u.id), JSON.stringify(d.etats[u.id]))); USERS.list = [...USERS.list.filter(u => !ids.includes(u.id)), ...l].sort((a, b) => (a.id === 'u1' ? -1 : b.id === 'u1' ? 1 : 0)); USERS.deleted = (USERS.deleted || []).filter(id => !ids.includes(id));
+        localStorage.setItem(KP + 'users', JSON.stringify(USERS)); }
+      catch(e) { Object.assign(USERS, anciens); cles.forEach(k => localStorage.removeItem(k)); cles.forEach((k, j) => { if (avant[j] != null) localStorage.setItem(k, avant[j]); }); return toast('Mémoire de l\'appareil pleine : rien n\'a été restauré, vos données n\'ont pas changé'); }
+      S = load(); L.on = false; closeModal(); renderWho(); RENDER.reglages(); toast('Données restaurées'); };
     return;
   }
   if (!d || !d.profile || !d.sessions) throw 0;
@@ -1763,19 +1818,19 @@ function voiceCmd(raw){
 function setSpeed(v){
   v = Math.min(S.profile.vmax, Math.max(1, r1(v)));
   if (L.on && step()) { L.manualV = v; }
-  if (BT.cp && S.settings.autoCtl) ftms.speed(v);
+  if (pilote() && (!L.on || L.done)) ftms.speed(v); else if (pilote() && L.running) ftms.speed(v, enMarche());
   drawLive(); return v;
 }
 function setIncline(i){
   i = Math.min(S.profile.imax, Math.max(0, Math.round(i)));
   if (L.on && step()) { L.manualI = i; }
-  if (BT.cp && S.settings.autoCtl) ftms.incline(i);
+  if (pilote() && (!L.on || L.done)) ftms.incline(i); else if (pilote() && L.running) ftms.incline(i, enMarche());
   drawLive(); return i;
 }
 const curTgtV = () => (L.on && step()) ? tgtV() : (BT.data.speed || S.refs.walk);
 const curTgtI = () => (L.on && step()) ? tgtI() : (BT.data.incline || 0);
 function runVoice(c){
-  const auto = BT.cp && S.settings.autoCtl, manu = auto ? '' : ' Réglez le tapis.';
+  const auto = BT.cp && S.settings.autoCtl, manu = !auto ? ' Réglez le tapis.' : L.on && !L.done && !L.running ? ' Ce sera fait à la reprise.' : '';
   switch (c.a){
     case 'v': return say(`Vitesse ${sayNum(setSpeed(c.v))}.${manu}`);
     case 'dv': if (L.on && step() && L.sess.gpx) { adjust(c.v, 0); return say(`Vitesse ${sayNum(tgtV())}.${manu}`); } return say(`Vitesse ${sayNum(setSpeed(curTgtV() + c.v))}.${manu}`);
@@ -1989,8 +2044,8 @@ RENDER.reglages = () => {
   $('#tvoice').onclick = () => { beep(880,150,2); say('Bonjour ! Prochaine étape : course, 8 kilomètres heure, pente 1 pour cent.'); };
   $('#notif').onclick = async () => { if (!('Notification' in window)) return toast('Notifications indisponibles ici');
     const r = await Notification.requestPermission(); toast(r === 'granted' ? 'Notifications activées' : 'Notifications refusées'); if (r === 'granted') remind(true); };
-  const tst = f => async () => { if (!BT.cp) return toast('Connectez d\'abord le tapis (bouton Tapis en haut)'); await ftms.control(); f(); };
-  $('#bt4').onclick = tst(() => { ftms.start(); setTimeout(() => ftms.speed(4), 3500); }); $('#bt6').onclick = tst(() => ftms.speed(6));
+  const tst = f => async () => { if (L.on && L.running) return toast('Séance en cours : mettez d\'abord en pause'); if (!BT.cp) return toast('Connectez d\'abord le tapis (bouton Tapis en haut)'); await ftms.control(); f(); };
+  $('#bt4').onclick = tst(() => { coupeOrdres(); ftms.start(); ORD.t = setTimeout(() => ftms.speed(4), 3500); }); $('#bt6').onclick = tst(() => ftms.speed(6));
   $('#bti2').onclick = tst(() => ftms.incline(2)); $('#bti0').onclick = tst(() => ftms.incline(0));
   $('#btall').onclick = () => { connectTread.all = true; connectTread().finally(() => connectTread.all = false); };
   $('#xdrive').onclick = backupShare;
