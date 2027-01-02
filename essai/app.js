@@ -6,7 +6,7 @@ const ESSAI = true, KP = ESSAI ? 'coachT31essai.' : 'coachT31.';
 if (ESSAI) try { if (!localStorage.getItem(KP + 'copie')) { // premier lancement : copie des profils et réglages existants, sans rien modifier
   Object.keys(localStorage).filter(k => /^coachT31\.(users|v1)/.test(k)).forEach(k => localStorage.setItem(KP + k.slice(9), localStorage.getItem(k)));
   localStorage.setItem(KP + 'copie', '1'); } } catch(e) {}
-const VERSION = '2.1';
+const VERSION = '2.2';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS = ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'];
@@ -702,7 +702,7 @@ function startFromPlan(pd){ newLive(genSession(pd), pd.date); }
 function newLive(sess, planDate){
   if (!sess.gpx && S.decor && WALKS) { const w = WALKS.find(x => x.walk === S.decor); // séance au temps : la balade sert de décor, vitesses et pentes de la séance inchangées
     if (w) sess = {...sess, decor:{walk:w.walk, name:w.name, km:w.km, from:((S.walks || {})[w.walk] || {}).at || 0}}; }
-  Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, distEst:0, saut:0, kcal:0, hrs:[], hrLine:[], track:[], ann10:0, lastBeep:null, elev:0, gT0:null, gtrack:[], gLastKm:0, d0:null, locked:false, outHi:0, outLo:0, testHrs:[], offV:0, offI:0, manualV:null, manualI:null, decV:0, alertAt:0, outAt:0, workV:[], startedAt:new Date().toISOString()});
+  Object.assign(L, {on:true, sess, planDate, idx:0, stepT:0, elapsed:0, running:false, done:false, dist:0, distEst:0, saut:0, kcal:0, hrs:[], hrLine:[], track:[], ann10:0, lastBeep:null, elev:0, gT0:null, gtrack:[], gLastKm:0, d0:null, locked:false, outHi:0, outLo:0, testHrs:[], offV:0, offI:0, manualV:null, manualI:null, decV:0, alertAt:0, outAt:0, workV:[], ref:null, cible:ANA.cible(sess), startedAt:new Date().toISOString()});
   PE.neuve(); location.hash = 'live'; if (location.hash === '#live') RENDER.live();
 }
 function loadLive(){ try { return JSON.parse(localStorage.getItem(LIVEKEY)); } catch(e) { return null; } }
@@ -791,7 +791,7 @@ function onTick(){
   if (wk()) anecdote();
   if (hr) { L.hrs.push(hr); if (s.test && L.stepT > s.d - 300) L.testHrs.push(hr); }
   if (s.work) L.workV.push(v);
-  if (tous(5)) L.track.push([L.elapsed, r1(v), r1(i), hr||0]);
+  if (tous(5)) L.track.push([L.elapsed, r1(v), r1(i), hr||0, ANA.rang(L.cible, L.idx, L.sess.gpx ? gd() : 0)]);
   if (tous(15)) saveLive();
   reconcile();
   // alertes zone cardio
@@ -826,6 +826,7 @@ async function finish(){
   if (L.sess.decor) { S.walks = S.walks || {}; const w = S.walks[L.sess.decor.walk] = S.walks[L.sess.decor.walk] || {}; w.at = r1x(walkKm()); save(); } garderPos(); radioStop();
   saveLive(); feedback();
 }
+const ANA = Analyse({$, esc, parse, ymd, addDays, today, fdate, fmin, r1, MONTHS, S:() => S, qui:() => USERS.active, zones, zoneOf, planDays, doneOn, nWeeks, phaseOf, modal, RNAME:r => RNAME(r)}); // conformité, courbes, calendrier (analyse.js)
 const dateLive = () => L.startedAt.slice(0,10) === today() ? today() : ymd(new Date(L.startedAt));
 /* séance prévue le jour de la balade et pas encore faite : la balade peut la remplacer dans le plan */
 function prevueLive(){ if (!L.sess.gpx || L.planDate) return null; const d = dateLive(); return doneOn(d).length ? null : planDays().find(x => x.date === d && x.st !== 'skipped') || null; }
@@ -841,7 +842,8 @@ function feedback(){
    <div class="row" style="margin-top:14px"><button class="primary" id="fsave">Enregistrer</button><button class="danger" id="fdrop">Ne pas enregistrer</button></div>`);
   let rpe = 0;
   $('#rpe').onclick = e => { const b = e.target.closest('button'); if (!b) return; rpe = +b.dataset.v; $('#rpe').querySelectorAll('button').forEach(x => x.classList.toggle('sel', x === b)); };
-  $('#fsave').onclick = () => { if (!rpe) return toast('Choisissez un ressenti de 1 à 10'); if (pv && $('#fplan').checked) L.planDate = pv.date; recordLive(rpe, parseInt($('#fhr').value)||null, $('#fnote').value.trim()); };
+  $('#fsave').onclick = () => { if (!rpe) return toast('Choisissez un ressenti de 1 à 10'); if (pv && $('#fplan').checked) { L.planDate = pv.date; L.ref = ANA.ref(genSession(pv)); } // la balade remplace la séance du plan : c'est à elle qu'on la compare
+    recordLive(rpe, parseInt($('#fhr').value)||null, $('#fnote').value.trim()); };
   $('#fdrop').onclick = () => { clearLive(); L.on = false; closeModal(); location.hash = 'today'; };
 }
 function recordLive(rpe, avgHr, note){
@@ -851,6 +853,7 @@ function recordLive(rpe, avgHr, note){
     avgSpeed: L.elapsed ? r1(L.dist/(L.elapsed/3600)) : 0, workSpeed: L.workV.length ? r1(L.workV.reduce((a,b)=>a+b,0)/L.workV.length) : null,
     plannedWork: (() => { const w = L.sess.steps.filter(s=>s.work); return w.length ? r1(w.reduce((a,s)=>a+s.v*s.d,0)/w.reduce((a,s)=>a+s.d,0)) : null; })(),
     workZone: (L.sess.steps.find(s=>s.work)||{}).z || 2, plannedDur: L.sess.total, rpe, note, testHr, source:'live', track:L.track, elev:Math.round(L.elev||0)};
+  if (L.cible) sess.cible = L.cible; if (L.ref) sess.ref = L.ref; const cr = ANA.criteres(sess); if (cr) sess.cr = cr;
   if (L.distEst > .05) sess.distEst = Math.round(L.distEst*100)/100; // kilomètres estimés, sans mesure du tapis
   const gh = ghostSave(); if (gh) { sess.gpxTime = gh.time; sess.ghostBeat = gh.beat; }
   S.sessions.push(sess); adapt(sess); save(); clearLive(); L.on = false; closeModal();
@@ -1886,7 +1889,8 @@ RENDER.journal = () => {
   const ss = [...S.sessions].sort((a,b) => a.date < b.date ? 1 : -1), ws = [...S.weights].sort((a,b) => a.date < b.date ? 1 : -1);
   $('#v-journal').innerHTML = `<div class="spread"><h1>Journal</h1><button id="jadd">Ajouter une séance</button></div>
     <p class="mute">${ss.length} séance${ss.length>1?'s':''} · ${r1(ss.reduce((a,s)=>a+s.dist,0))} km · ${ss.reduce((a,s)=>a+s.kcal,0)} kcal au total</p>
-    <div class="card"><div class="scroll"><table><thead><tr><th>Date</th><th>Séance</th><th>Durée</th><th>km</th><th>kcal</th><th>FC</th><th>RPE</th><th></th></tr></thead><tbody>
+    ${ANA.journalHtml()}
+    <h2>Toutes les séances</h2><div class="card"><div class="scroll"><table><thead><tr><th>Date</th><th>Séance</th><th>Durée</th><th>km</th><th>kcal</th><th>FC</th><th>RPE</th><th></th></tr></thead><tbody>
     ${ss.map(s => `<tr><td>${esc(fdate(s.date))}</td><td>${esc(s.title || RNAME(s.role))}${s.note ? `<br><small>${esc(s.note)}</small>` : ''}${s.testHr ? `<br><small>Test : ${s.testHr} bpm</small>` : ''}</td><td>${fmin(s.dur)}</td><td>${s.dist}</td><td>${s.kcal}</td><td>${s.avgHr || '–'}</td><td>${s.rpe || '–'}</td><td><button class="ghost" data-del="${s.id}" aria-label="Supprimer" style="min-height:36px;padding:4px 10px">×</button></td></tr>`).join('') || '<tr><td colspan="8" class="mute">Aucune séance pour l\'instant.</td></tr>'}
     </tbody></table></div></div>
     <h2>Pesées</h2><div class="card"><div class="scroll"><table><thead><tr><th>Date</th><th>Poids</th><th></th></tr></thead><tbody>
@@ -1894,7 +1898,7 @@ RENDER.journal = () => {
     </tbody></table></div>
     <div class="fields" style="margin-top:10px"><div><label for="jwd">Date</label><input id="jwd" type="date" value="${today()}"></div><div><label for="jwk">Poids (kg)</label><input id="jwk" type="number" step="0.1"></div></div>
     <div class="row" style="margin-top:10px"><button id="jwadd">Ajouter la pesée</button></div></div>`;
-  $('#jadd').onclick = manualSession;
+  ANA.journal(); $('#jadd').onclick = manualSession;
   $('#v-journal').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (b.dataset.armed) { delSession(b.dataset.del); RENDER.journal(); } else { b.dataset.armed = 1; b.textContent = 'Supprimer ?'; } });
   $('#v-journal').querySelectorAll('[data-wdel]').forEach(b => b.onclick = () => { S.weights = S.weights.filter(w => w.date !== b.dataset.wdel); save(); RENDER.journal(); });
   $('#jwadd').onclick = () => { const d = $('#jwd').value, k = parseFloat($('#jwk').value); if (!d || !(k > 30)) return toast('Date ou poids manquant'); S.weights = S.weights.filter(w => w.date !== d); S.weights.push({date:d, kg:k}); save(); RENDER.journal(); };
@@ -1915,6 +1919,7 @@ function manualSession(){
     const s = {id:uid(), date:$('#md0').value || today(), planDate:$('#mpl').value || null, role:$('#mr').value, title:RNAME($('#mr').value), dur, dist:r1(dist),
       kcal: +$('#mk0').value || Math.round(kcalMin(v, 2, curWeight())*dur/60), avgHr: +$('#mhr').value || null, rpe: +$('#mrpe').value || null, note:$('#mno').value.trim(), avgSpeed:r1(v), source:'manuel'};
     if (!dur) return toast('Indiquez la durée');
+    const pp = pd.find(x => x.date === s.planDate); if (pp) { s.ref = ANA.ref(genSession(pp)); s.cr = ANA.criteres(s); }
     S.sessions.push(s); adapt({...s, workZone:2}); save(); closeModal(); RENDER.journal(); toast('Séance ajoutée'); checkBadges();
   };
 }
@@ -1967,6 +1972,7 @@ RENDER.progres = () => {
       <div class="stat"><b>${streak}</b><span>semaines régulières d'affilée</span></div>
       <div class="stat"><b>${r1(totK/7700)} kg</b><span>équivalent graisse brûlé (${totK} kcal)</span></div>
     </div>
+    ${ANA.progresHtml()}
     <h2>Badges et défis</h2>${badgesHtml()}
     <h2>Bilans des semaines</h2><div id="bilans">${[0,1,2,3].map(k => { const m = addDays(lastWeekMonday(), -7*k), r = weekReport(m); return `<details class="week"><summary><span><b>Semaine du ${esc(fdate(r.from))}</b></span><span class="tag ${r.done>=r.planned&&r.planned?'done':''}">${r.done}/${r.planned}</span></summary>${reportHtml(r, '')}</details>`; }).join('')}</div>
     <h2>Poids</h2><div class="card"><svg class="chart" id="cw"></svg><div class="legend"><span><i style="background:var(--accent)"></i>pesées</span><span><i style="background:var(--teal)"></i>trajectoire visée</span></div><p>${proj}</p></div>
@@ -1979,7 +1985,7 @@ RENDER.progres = () => {
     <h2>Séances enregistrées</h2><div class="card">${S.sessions.length ? `<div class="scroll"><table><tbody>${[...S.sessions].sort((a,b)=>a.date<b.date?1:-1).slice(0,30).map(x => `<tr><td>${esc(fdate(x.date))}</td><td>${esc(x.title || RNAME(x.role))}<br><small>${fmin(x.dur)} · ${x.dist} km · ${x.kcal} kcal</small></td><td style="text-align:right"><button class="danger" data-pdel="${x.id}" style="min-height:40px;padding:6px 12px">Supprimer</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">Aucune séance enregistrée.</p>'}</div>
     <h2>Ajustements du plan</h2><div class="card">${S.adjust.length ? S.adjust.slice().reverse().map(a => `<div class="note">${esc(fdate(a.date))} : ${esc(a.text)}</div>`).join('') : '<p class="mute">Aucun ajustement encore. Le plan s\'adapte après chaque séance selon votre ressenti, votre FC et les vitesses tenues.</p>'}
       <p class="mute">Allures actuelles : marche ${S.refs.walk} · pente ${S.refs.hill} · footing ${S.refs.run} · fractionné ${S.refs.fast} km/h</p></div>`;
-  const st = parse(p.start).getTime(), en = st + nWeeks()*7*864e5;
+  ANA.progres(); const st = parse(p.start).getTime(), en = st + nWeeks()*7*864e5;
   lineChart($('#cw'), [{pts:[[st, p.weight],[en, p.target]], c:'var(--teal)', dash:true, dots:false, w:2}, {pts, c:'var(--accent)'}], {fmt:v=>r1(v)});
   lineChart($('#ct'), [{pts:tests.map(s=>[parse(s.date).getTime(), s.testHr]), c:'var(--z5)'}]);
   lineChart($('#cs'), [{pts:runs.map(s=>[parse(s.date).getTime(), s.workSpeed]), c:'var(--z2)'}], {fmt:v=>r1(v)});
@@ -2052,8 +2058,8 @@ RENDER.reglages = () => {
   $('#gcon').onchange = () => { CLOUD.on = $('#gcon').checked; saveCloud(); setCloudState(''); if (CLOUD.on) cloudSync(true); };
   $('#gcsync').onclick = () => { CLOUD.clientId = GCID; CLOUD.on = true; $('#gcon').checked = true; saveCloud(); cloudSync(!GD.token); }; $('#bkd').onchange = () => { S.settings.backupDays = +$('#bkd').value; save(); };
   $('#xjson').onclick = () => download(`coach-t31-${today()}.json`, JSON.stringify(toutSauver(), null, 1), 'application/json');
-  $('#xcsv').onclick = () => { const h = ['date','type','duree_min','km','kcal','fc_moy','fc_max','vitesse_moy','rpe','test_fc','note'];
-    const rows = S.sessions.map(s => [s.date, s.title, r1(s.dur/60), s.dist, s.kcal, s.avgHr||'', s.maxHr||'', s.avgSpeed||'', s.rpe||'', s.testHr||'', (s.note||'').replace(/[;\n]/g,' ')].join(';'));
+  $('#xcsv').onclick = () => { const h = ['date','type','duree_min','km','kcal','fc_moy','fc_max','vitesse_moy','rpe','test_fc','conformite_pct','note'];
+    const rows = S.sessions.map(s => [s.date, s.title, r1(s.dur/60), s.dist, s.kcal, s.avgHr||'', s.maxHr||'', s.avgSpeed||'', s.rpe||'', s.testHr||'', ANA.pct(s) ?? '', (s.note||'').replace(/[;\n]/g,' ')].join(';'));
     download(`seances-${today()}.csv`, '\ufeff' + [h.join(';'), ...rows].join('\n'), 'text/csv'); };
   $('#ximp').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { restaurer(JSON.parse(await f.text())); } catch(_) { toast('Fichier invalide'); } };
   $('#xreset').onclick = e => { const b = e.target; if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Confirmer l\'effacement'; return; } S = DEF(); save(); clearLive(); toast('Données effacées'); RENDER.reglages(); };
